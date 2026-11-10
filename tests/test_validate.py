@@ -73,8 +73,14 @@ def test_unit_each_broken_rule_raises():
         validate_dataframe(good.assign(rider_phone="555-0100"), **rules)
     with pytest.raises(ValueError, match="PULocationID outside 1-265"):
         validate_dataframe(good.assign(PULocationID=[999, 100, 264]), **rules)
+    with pytest.raises(ValueError, match="needs zone_columns"):
+        validate_dataframe(good, **{**rules, "zone_columns": None})
+    with pytest.raises(ValueError, match="not_a_column"):
+        validate_dataframe(good, **{**rules, "non_negative_columns": ["not_a_column"]})
     with pytest.raises(ValueError, match="negative passenger_count"):
         validate_dataframe(good.assign(passenger_count=[-1.0, np.nan, 2.0]), **rules)
+    with pytest.raises(ValueError, match="duration_min not found"):
+        validate_dataframe(good.drop(columns=["duration_min"]), **rules)
     with pytest.raises(ValueError, match="no duration_min"):
         validate_dataframe(good.assign(duration_min=[np.nan, 9.3, 40.0]), **rules)
     with pytest.raises(ValueError, match="duration_min outside 1.0-180.0"):
