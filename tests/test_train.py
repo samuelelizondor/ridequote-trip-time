@@ -76,6 +76,11 @@ def test_unit_classification_works_and_bad_inputs_raise():
     )
     assert classifier.predict_proba(X).shape == (40, 2)
 
+    default = train_model(X, y, recipe, "regression")
+    assert (
+        type(default.named_steps["model"]).__name__ == "HistGradientBoostingRegressor"
+    )
+
     with pytest.raises(ValueError, match="Unknown problem_type"):
         train_model(X, y, recipe, "ranking")
     with pytest.raises(ValueError, match="Unknown model_type"):
