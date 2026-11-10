@@ -6,8 +6,12 @@ Used by: main.py, before validate.py; the same derivations serve training and in
 Why: no post-trip leakage, no bad labels, no training-serving skew; inference keeps every row.
 """
 
+import logging
+
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def _check_inputs(zone_table: pd.DataFrame | None, rules: dict | None) -> None:
@@ -145,15 +149,17 @@ def clean_dataframe(
     inference never drops a booking.
     """
     mode = "training" if target_column is not None else "inference"
-    # TODO: replace print with logging (Session 10)
-    print(f"Cleaning {len(df_raw):,} rows ({mode} mode)")
+    logger.info("Cleaning %s rows (%s mode)", len(df_raw), mode)
     _check_inputs(zone_table, rules)
     df = df_raw.copy()  # never modify the caller's DataFrame
     pickup = _parse_pickup_times(df, rules)
     if target_column is not None:
         df = _filter_training_rows(df, pickup, target_column, rules)
-        # TODO: replace print with logging (Session 10)
-        print(f"Kept {len(df):,} of {len(df_raw):,} training rows")
+        dropped = len(df_raw) - len(df)
+        if dropped:
+            logger.warning(
+                "Dropped %s of %s training rows (cleaning rules)", dropped, len(df_raw)
+            )
     df = _drop_unused_columns(df, rules)
     df = _add_time_features(df, pickup, rules)
     df = _add_zone_features(df, zone_table, rules)

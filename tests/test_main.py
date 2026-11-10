@@ -108,7 +108,7 @@ def test_unit_quality_gates_report_met_not_met_and_not_set():
         check_quality_gates(metrics, unknown_comparison)
 
 
-def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch):
+def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch, caplog):
     """main() writes processed data, model and predictions; one quote per booking, ID first."""
     from src.utils import load_model
 
@@ -129,12 +129,15 @@ def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch):
     assert list(predictions[id_column]) == list(bookings["trip_id"])
     assert predictions[eta_column].min() >= settings["cleaning"]["min_minutes"]
     assert hasattr(load_model(paths["model"]), "predict")
+    log_text = paths["log_file"].read_text(encoding="utf-8")
+    assert " | INFO | src.utils | Loading CSV: " in log_text
+    assert "not for release" in caplog.text
 
 
 def test_integration_main_exits_1_when_zone_table_is_missing(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, caplog
 ):
-    """Bad inputs stop the run before training: one 'Pipeline stopped' line on stderr, exit 1."""
+    """Bad inputs stop the run before training: a 'Pipeline stopped' error in the log, exit 1."""
     _write_inputs(tmp_path)
     (tmp_path / pipeline.SETTINGS["paths"]["zone_table"]).unlink()
     monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
@@ -143,5 +146,8 @@ def test_integration_main_exits_1_when_zone_table_is_missing(
         pipeline.main()
 
     assert stopped.value.code == 1
-    assert "Pipeline stopped" in capsys.readouterr().err
+    assert any(
+        record.levelname == "ERROR" and "Pipeline stopped" in record.getMessage()
+        for record in caplog.records
+    )
     assert not (tmp_path / pipeline.SETTINGS["paths"]["model"]).exists()
