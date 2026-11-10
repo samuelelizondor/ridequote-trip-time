@@ -87,6 +87,18 @@ def test_unit_each_broken_rule_raises():
         validate_dataframe(good.assign(duration_min=[500.0, 9.3, 40.0]), **rules)
 
 
+def test_unit_unset_rules_are_skipped():
+    """Without allow-list, zone range or target range, valid data still passes (rules are optional)."""
+    rules = {
+        **_make_rules(),
+        "allowed_columns": None,
+        "valid_zone_range": None,
+        "target_range": None,
+    }
+
+    assert validate_dataframe(_make_clean_df(), **rules) is True
+
+
 def test_integration_clean_dataframe_output_passes_validation():
     """Training-mode output of clean_dataframe passes with arguments built as main.py will build them."""
     from src.clean_data import clean_dataframe
