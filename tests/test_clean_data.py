@@ -191,7 +191,6 @@ def test_unit_missing_inputs_and_bad_pickup_times_raise():
         clean_dataframe(bad, zone_table=_make_zone_table(), rules=_make_rules())
 
 
-@pytest.mark.skip(reason="Awaiting validate in dev")
 def test_integration_inference_keeps_every_booking_and_passes_validate():
     """Inference mode keeps all 7 bookings (zone 264 included) and the output passes validate_dataframe."""
     from src.validate import validate_dataframe
@@ -220,4 +219,8 @@ def test_integration_inference_keeps_every_booking_and_passes_validate():
         non_negative_columns=["passenger_count", "straight_km"],
         valid_zone_range=[1, 265],
         allowed_columns=["trip_id", "tpep_pickup_datetime"] + features,
+        zone_columns=[
+            rules["columns"]["pickup_zone"],
+            rules["columns"]["dropoff_zone"],
+        ],
     )
