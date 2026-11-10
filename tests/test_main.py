@@ -129,3 +129,19 @@ def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch):
     assert list(predictions[id_column]) == list(bookings["trip_id"])
     assert predictions[eta_column].min() >= settings["cleaning"]["min_minutes"]
     assert hasattr(load_model(paths["model"]), "predict")
+
+
+def test_integration_main_exits_1_when_zone_table_is_missing(
+    tmp_path, monkeypatch, capsys
+):
+    """Bad inputs stop the run before training: one 'Pipeline stopped' line on stderr, exit 1."""
+    _write_inputs(tmp_path)
+    (tmp_path / pipeline.SETTINGS["paths"]["zone_table"]).unlink()
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    assert stopped.value.code == 1
+    assert "Pipeline stopped" in capsys.readouterr().err
+    assert not (tmp_path / pipeline.SETTINGS["paths"]["model"]).exists()

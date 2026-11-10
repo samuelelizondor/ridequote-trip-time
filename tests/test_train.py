@@ -89,6 +89,30 @@ def test_unit_classification_works_and_bad_inputs_raise():
         train_model(X, y.iloc[:10], recipe, "regression")
 
 
+def test_unit_model_without_a_seed_trains_without_one(monkeypatch):
+    """A registered model that takes no random_state still trains; the seed is passed only if accepted."""
+    from sklearn.linear_model import LinearRegression
+
+    import src.train as train_module
+
+    monkeypatch.setitem(
+        train_module._ESTIMATORS, ("regression", "linear"), LinearRegression
+    )
+    X, y = _make_xy()
+
+    pipeline = train_model(
+        X,
+        y,
+        _make_simple_recipe(),
+        "regression",
+        {"model_type": "linear"},
+        random_state=7,
+    )
+
+    assert "random_state" not in pipeline.named_steps["model"].get_params()
+    assert pipeline.predict(X).shape == (40,)
+
+
 def test_integration_feature_recipe_then_train_then_predict_survives_reload(tmp_path):
     """The real recipe trains with the chosen model; a saved and reloaded Pipeline predicts the same."""
     from src.features import get_feature_preprocessor
