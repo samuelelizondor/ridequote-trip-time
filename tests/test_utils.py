@@ -53,6 +53,14 @@ def test_unit_load_csv_missing_file_raises(tmp_path):
         load_csv(missing)
 
 
+def test_unit_load_model_missing_file_raises(tmp_path):
+    """load_model fails fast with FileNotFoundError and names the missing path."""
+    missing = tmp_path / "no_model.joblib"
+
+    with pytest.raises(FileNotFoundError, match="no_model.joblib"):
+        load_model(missing)
+
+
 def test_integration_save_then_load_model_gives_same_predictions(tmp_path):
     """A model saved with save_model and reloaded with load_model predicts exactly the same values."""
     df = _make_df()
