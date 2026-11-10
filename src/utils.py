@@ -48,7 +48,7 @@ def save_model(model, filepath: Path) -> None:
 
     Inputs: model, a fitted estimator or Pipeline; filepath, where to write it.
     Outputs: none; the model file is written to disk.
-    Why: the saved Pipeline carries its fitted preprocessing, so inference reuses the training recipe.
+    Why: the saved Pipeline carries its fitted preprocessing, so inference reuses that recipe.
     """
     filepath = Path(filepath)
     # TODO: replace print with logging (Session 10)
