@@ -6,11 +6,14 @@ Used by: main.py; the result goes to clean_data.py.
 Why: one read-only entry point that fails fast on a missing, folder or empty file.
 """
 
+import logging
 from pathlib import Path
 
 import pandas as pd
 
 from src import utils
+
+logger = logging.getLogger(__name__)
 
 
 def load_raw_data(raw_data_path: Path) -> pd.DataFrame:
@@ -21,8 +24,7 @@ def load_raw_data(raw_data_path: Path) -> pd.DataFrame:
     Why: a bad path or an empty export stops the run here, with a message saying what to fix.
     """
     raw_data_path = Path(raw_data_path)
-    # TODO: replace print with logging (Session 10)
-    print(f"Loading raw data: {raw_data_path}")
+    logger.info("Loading raw data: %s", raw_data_path)
     if raw_data_path.is_dir():
         raise IsADirectoryError(
             f"Expected a CSV file, got a folder: {raw_data_path}. Check SETTINGS['paths']"

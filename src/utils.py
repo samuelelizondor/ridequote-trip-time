@@ -6,10 +6,13 @@ Used by: load_data.py, main.py and the inference tests.
 Why: one copy of each read/write rule (create parent folders, no index, fail fast on missing files).
 """
 
+import logging
 from pathlib import Path
 
 import joblib
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def load_csv(filepath: Path) -> pd.DataFrame:
@@ -20,8 +23,7 @@ def load_csv(filepath: Path) -> pd.DataFrame:
     Why: fail fast with a clear message instead of a pandas error deep in the pipeline.
     """
     filepath = Path(filepath)
-    # TODO: replace print with logging (Session 10)
-    print(f"Loading CSV: {filepath}")
+    logger.info("Loading CSV: %s", filepath)
     if not filepath.is_file():
         raise FileNotFoundError(
             f"CSV not found: {filepath}. Check the path in SETTINGS['paths']"
@@ -37,8 +39,7 @@ def save_csv(df: pd.DataFrame, filepath: Path) -> None:
     Why: index=False keeps the columns unchanged, so a reloaded file passes the data-contract check.
     """
     filepath = Path(filepath)
-    # TODO: replace print with logging (Session 10)
-    print(f"Saving CSV: {filepath} ({len(df):,} rows)")
+    logger.info("Saving CSV: %s (%s rows)", filepath, len(df))
     filepath.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(filepath, index=False)
 
@@ -51,8 +52,7 @@ def save_model(model, filepath: Path) -> None:
     Why: the saved Pipeline carries its fitted preprocessing, so inference reuses that recipe.
     """
     filepath = Path(filepath)
-    # TODO: replace print with logging (Session 10)
-    print(f"Saving model: {filepath}")
+    logger.info("Saving model: %s", filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, filepath)
 
@@ -65,8 +65,7 @@ def load_model(filepath: Path):
     Why: fail fast with a clear message when the model was never trained or the path is wrong.
     """
     filepath = Path(filepath)
-    # TODO: replace print with logging (Session 10)
-    print(f"Loading model: {filepath}")
+    logger.info("Loading model: %s", filepath)
     if not filepath.is_file():
         raise FileNotFoundError(
             f"Model not found: {filepath}. Train it first with python -m src.main"

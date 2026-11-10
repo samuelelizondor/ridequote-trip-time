@@ -7,8 +7,12 @@ Used by: main.py (batch) and, later, the API; main.py puts trip_id back next to 
 Why: no booking is dropped or reordered, so every quote stays traceable to its trip.
 """
 
+import logging
+
 import pandas as pd
 from sklearn.pipeline import Pipeline
+
+logger = logging.getLogger(__name__)
 
 
 def run_inference(
@@ -25,8 +29,7 @@ def run_inference(
     Outputs: a new DataFrame indexed like X_infer; X_infer itself is never changed.
     Why: one serving function for batch and API, so every quote gets the same floor.
     """
-    # TODO: replace print with logging (Session 10)
-    print(f"Scoring {len(X_infer):,} rows")
+    logger.info("Scoring %s rows", len(X_infer))
     if X_infer.empty:
         raise ValueError("No rows to score; check the inference data and cleaning")
     if include_proba and not hasattr(model, "predict_proba"):
