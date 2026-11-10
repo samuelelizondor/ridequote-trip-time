@@ -81,7 +81,7 @@ Scales to: green taxis and for-hire vehicles, and other cities with zone-based t
 
 ### Open gaps
 
-- Model numbers come from the notebook; the modular pipeline must reproduce them
+- Model numbers reproduced by the modular pipeline (python -m src.main)
 - Validate on RideQuote's own trips, including the requested pickup time
 - Product owner to confirm the ±3 min tolerance, bias range and 10% rule
 - Pilot to confirm the break-even assumptions
