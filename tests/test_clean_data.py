@@ -64,6 +64,7 @@ def _make_rules() -> dict:
         "unknown_borough": "Unknown",
         "day_types": ["wd", "we"],
         "miles_to_km": 1.609,
+        "datetime_format": "%Y-%m-%d %H:%M:%S",
         "leakage_columns": [
             "tpep_dropoff_datetime",
             "trip_distance",
