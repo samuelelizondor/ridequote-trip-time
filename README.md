@@ -47,7 +47,7 @@ The rider sees an estimated trip time in minutes on the booking screen, to decid
 
 Inputs, all known at booking: pickup and drop-off zone, requested pickup time and passenger count. Derived from these: zone distance, borough, airport flags and typical times per route and time of day, learned from training trips only.
 
-If the model is unavailable, the screen shows today's lookup quote. If a zone pair was rarely seen in training, the screen shows a range instead of a single number. The estimate is information only: it sets no price or dispatch order.
+Bookings with an unknown pickup or drop-off zone are still quoted by the model, with the missing distance filled in from training data. If the model service is down, the app would fall back to today's lookup quote; that fallback is part of the production plan, not this pipeline. If a zone pair was rarely seen in training, the screen shows a range instead of a single number. The estimate is information only: it sets no price or dispatch order.
 
 ### Data
 
@@ -74,7 +74,7 @@ Break-even scenario (assumptions: 3 EUR per completed booking, 300,000 bookings 
 | Small on-time margin | Pilot stage acts as a gate; one-switch rollback to the lookup |
 | Quotes drifting short over time | Weekly bias monitoring; retraining on recent months |
 | Weaker quality in outer boroughs (Queens bias -2.2) | Report gates per borough; show a range there until bias passes |
-| Bad or changed input data | Validation stops the run; unknown zones go to the lookup |
+| Bad or changed input data | Validation stops the run; bookings with unknown zones still get a model quote, with the distance filled in |
 | Service down or slow | 0.2 s timeout with automatic fallback to the lookup |
 
 Scales to: green taxis and for-hire vehicles, and other cities with zone-based trip logs.
@@ -86,4 +86,4 @@ Scales to: green taxis and for-hire vehicles, and other cities with zone-based t
 - Product owner to confirm the ±3 min tolerance, bias range and 10% rule
 - Pilot to confirm the break-even assumptions
 - Check performance on summer trips before the first summer
-- Not implemented in this project (production plan): the client pilot, rollback switch, monthly retraining, per-borough monitoring, range display and summer check
+- Not implemented in this project (production plan): the client pilot, lookup fallback when the model is down, rollback switch, monthly retraining, per-borough monitoring, range display and summer check
