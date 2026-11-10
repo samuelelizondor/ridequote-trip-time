@@ -17,6 +17,8 @@ dependencies:
   - pytest-cov  # coverage report: pytest --cov=src
   - black  # formatter, run before flake8
   - flake8  # style checker
+  - radon  # cyclomatic complexity per function: radon cc src -s
+  - pylint  # code quality rating, as the grader runs it: pylint src
 
   # Notebook only: exploration, never imported by src/
   - matplotlib  # charts
