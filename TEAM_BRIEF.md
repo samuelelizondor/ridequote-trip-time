@@ -17,12 +17,13 @@ Split: time-ordered (sort by tpep_pickup_datetime, shuffle=False); test 0.15 and
 
 ## Rules, contract and decisions
 Validation rules: zone IDs within 1-265 (app and zone map out of sync); no negative passenger_count or straight_km (broken export); target within 1-180 min (labels already cleaned); no column outside the data contract (personal data slipping in) (README Risks, notebook §6)
-README follow-ups: amend Solution and Risks: unknown zones are quoted by the model with imputed distance, lookup fallback is production plan -> Samuel; confirm ±3 min, bias range and 10% rule (non-blocking) -> product owner
+README follow-ups: amend Solution and Risks: unknown zones are quoted by the model with imputed distance, lookup fallback is production plan -> done (10 Nov 2026); confirm ±3 min, bias range and 10% rule (non-blocking) -> product owner
 features.py signature: get_feature_preprocessor(numeric_columns, categorical_columns, target_encoded_columns, random_state=42, target_encoder_folds=5); SETTINGS["features"] keys: numeric, categorical, target_encoded
 Agreed extra parameters: clean_dataframe(zone_table=None, rules=None), both required, ValueError if missing, rules = SETTINGS["cleaning"]; validate_dataframe(non_negative_columns=None, valid_zone_range=None, target_range=None, allowed_columns=None); split_data(shuffle=True), main passes False; evaluate_model(on_time_minutes=3, big_miss_minutes=10)
 utils.py helpers: load_csv, save_csv, save_model, load_model
-Environment: scikit-learn >= 1.9 (KFold as TargetEncoder cv; saved model tied to this version), pytest-cov
+Environment: scikit-learn >= 1.9 (KFold as TargetEncoder cv; saved model tied to this version), pytest-cov, black, matplotlib, pyarrow, ipykernel (notebook libraries in the shared file, solo and team repo: all imports declared)
 Decisions: gates in SETTINGS until Session 10 -> accept README's config.yaml wording (course rule); final model params fixed in SETTINGS, candidate comparison stays in notebook (reviewable release); sort by pickup time before split_data (time-ordered split); zone table data/reference/taxi_zones.csv loaded with utils.load_csv, fail fast if missing (needed in training and inference)
 Decisions: cleaning, both modes: drop post-trip and not-at-booking columns; derive with the zone table pickup_hour, pickup_weekday, is_weekend, pu/do_borough ("Unknown" if not in table), pu/do_airport (zones 1, 132, 138), straight_km (centroid distance, missing for unknown zones), same_zone, zone_pair, pair_band, pu_band, do_band (0-5 night, 6-9 morning, 10-15 midday, 16-19 evening, 20-23 late, plus wd/we)
 Decisions: cleaning, training mode only: duration_min = dropoff - pickup in min; drop rows under 1 or over 180 min, zone 264 or 265, meter distance 0, or meter speed over 100 km/h; inference mode never drops a row
+Decisions: style: black, then flake8; .flake8 equals the grader (flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests); .vscode/settings.json never committed
 Owners (solo): all modules -> Samuel
