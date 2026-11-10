@@ -54,6 +54,8 @@ def test_unit_probabilities_and_bad_inputs():
         run_inference(regressor, bookings.iloc[0:0])
     with pytest.raises(ValueError, match="predict_proba"):
         run_inference(regressor, bookings, include_proba=True)
+    with pytest.raises(ValueError, match="regression quotes only"):
+        run_inference(classifier, bookings, min_prediction=1.0)
 
 
 def test_integration_saved_and_reloaded_model_scores_every_booking(tmp_path):
