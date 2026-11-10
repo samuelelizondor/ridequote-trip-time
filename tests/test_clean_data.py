@@ -131,7 +131,7 @@ def _make_raw_df() -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
-def test_unit_training_mode_drops_bad_labels_and_derives_inputs():
+def test_unit_training_mode_drops_bad_labels_and_derives_inputs(caplog):
     """Training mode keeps the 3 valid trips, builds the label, drops post-trip columns, derives inputs."""
     cleaned = clean_dataframe(
         _make_raw_df(),
@@ -159,6 +159,10 @@ def test_unit_training_mode_drops_bad_labels_and_derives_inputs():
     assert (first["pu_airport"], jfk["pu_airport"]) == (0, 1)
     assert first["pair_band"] == "79_119|evening|we"
     assert jfk["pair_band"] == "132_79|morning|wd"
+    assert any(
+        record.levelname == "WARNING" and "Dropped 4 of 7" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_unit_input_dataframes_are_not_modified():
