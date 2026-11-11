@@ -151,3 +151,27 @@ def test_integration_main_exits_1_when_zone_table_is_missing(
         for record in caplog.records
     )
     assert not (tmp_path / pipeline.SETTINGS["paths"]["model"]).exists()
+
+
+def test_integration_entry_point_calls_main_and_exits_1_without_data(
+    tmp_path, monkeypatch
+):
+    """Running main.py as a script goes through its __main__ guard; missing data exits 1."""
+    import runpy
+
+    import yaml
+
+    from src import config
+
+    settings = config.load_config(config.CONFIG_PATH)
+    settings["paths"] = {
+        key: str(tmp_path / value) for key, value in settings["paths"].items()
+    }
+    test_config = tmp_path / "config.yaml"
+    test_config.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    monkeypatch.setattr(config, "CONFIG_PATH", test_config)
+
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(pipeline.__file__, run_name="__main__")
+
+    assert stopped.value.code == 1
