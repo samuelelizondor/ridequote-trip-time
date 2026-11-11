@@ -1,151 +1,51 @@
 """Orchestrator: run the whole pipeline with one command, python -m src.main.
 
-Inputs: SETTINGS below (moves to config.yaml in Session 10); raw trips, zone table, bookings.
+Inputs: config.yaml (read through src/config.py); raw trips, zone table, bookings.
 Outputs: data/processed/clean.csv, models/model.joblib, reports/predictions.csv.
 Flow: load, clean, validate, split by time, train, evaluate and gate on validation, test audit,
 save the model, then clean, validate and quote the new bookings.
 Why: one entry point; main.py only calls other modules and owns the order and the split.
 """
 
-import sys
+import logging
 from pathlib import Path
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from src import clean_data, evaluate, features, infer, load_data, train, utils, validate
+from src import (
+    clean_data,
+    config,
+    evaluate,
+    features,
+    infer,
+    load_data,
+    train,
+    utils,
+    validate,
+)
 
+logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-# Every setting in one place (config.yaml from Session 10); paths are resolved at run time.
-SETTINGS = {
-    "paths": {
-        "raw_data": "data/raw/yellow_trips_2024_01.csv",
-        "zone_table": "data/reference/taxi_zones.csv",
-        "processed_data": "data/processed/clean.csv",
-        "model": "models/model.joblib",
-        "inference_data": "data/inference/new_bookings_2024_02.csv",
-        "predictions": "reports/predictions.csv",
-    },
-    "problem": {
-        "target_column": "duration_min",
-        "problem_type": "regression",
-        "id_column": "trip_id",
-        "time_column": "tpep_pickup_datetime",
-    },
-    # Time-ordered: earliest 70% train, next 15% validation, last 15% test.
-    "split": {
-        "test_size": 0.15,
-        "val_size": 0.15,
-        "random_state": 42,
-        "shuffle": False,
-    },
-    "cleaning": {
-        "columns": {
-            "pickup_datetime": "tpep_pickup_datetime",
-            "dropoff_datetime": "tpep_dropoff_datetime",
-            "pickup_zone": "PULocationID",
-            "dropoff_zone": "DOLocationID",
-            "meter_distance": "trip_distance",
-        },
-        "zone_columns": {
-            "zone_id": "LocationID",
-            "zone_borough": "borough",
-            "centre_x": "x_km",
-            "centre_y": "y_km",
-        },
-        "derived_columns": {
-            "hour": "pickup_hour",
-            "weekday": "pickup_weekday",
-            "weekend": "is_weekend",
-            "pickup_borough": "pu_borough",
-            "dropoff_borough": "do_borough",
-            "pickup_airport": "pu_airport",
-            "dropoff_airport": "do_airport",
-            "distance": "straight_km",
-            "same_zone_flag": "same_zone",
-            "pair": "zone_pair",
-            "pair_band_key": "pair_band",
-            "pickup_band_key": "pu_band",
-            "dropoff_band_key": "do_band",
-        },
-        "unknown_borough": "Unknown",
-        "day_types": ["wd", "we"],
-        "miles_to_km": 1.609,
-        "datetime_format": "%Y-%m-%d %H:%M:%S",
-        "leakage_columns": [
-            "tpep_dropoff_datetime",
-            "trip_distance",
-            "fare_amount",
-            "extra",
-            "mta_tax",
-            "tip_amount",
-            "tolls_amount",
-            "improvement_surcharge",
-            "total_amount",
-            "congestion_surcharge",
-            "Airport_fee",
-            "cbd_congestion_fee",
-            "payment_type",
-        ],
-        "not_at_booking_columns": ["VendorID", "RatecodeID"],
-        "other_drop_columns": ["store_and_fwd_flag"],
-        "unknown_zones": [264, 265],
-        "airport_zones": [1, 132, 138],
-        "min_minutes": 1.0,
-        "max_minutes": 180.0,
-        "max_speed_kmh": 100.0,
-        "time_band_edges": [-1, 5, 9, 15, 19, 23],
-        "time_band_labels": ["night", "morning", "midday", "evening", "late"],
-    },
-    "features": {
-        "numeric": [
-            "straight_km",
-            "pickup_hour",
-            "pickup_weekday",
-            "is_weekend",
-            "passenger_count",
-            "same_zone",
-            "pu_airport",
-            "do_airport",
-        ],
-        "categorical": ["pu_borough", "do_borough"],
-        "target_encoded": [
-            "PULocationID",
-            "DOLocationID",
-            "zone_pair",
-            "pair_band",
-            "pu_band",
-            "do_band",
-        ],
-    },
-    "recipe": {"target_encoder_folds": 5},
-    "model": {
-        "model_type": "hist_gradient_boosting",
-        "loss": "quantile",
-        "quantile": 0.58,
-        "max_iter": 300,
-        "learning_rate": 0.1,
-    },
-    "validation": {
-        "non_negative_columns": ["passenger_count", "straight_km"],
-        "valid_zone_range": [1, 265],
-    },
-    "business": {"on_time_minutes": 3, "big_miss_minutes": 10},
-    # Fixed in the README business case; never changed to fit a result.
-    "quality_gates": [
-        {"metric_key": "mae", "comparison": "<=", "threshold": 4.10},
-        {"metric_key": "on_time_share", "comparison": ">=", "threshold": 0.577},
-        {"metric_key": "big_miss_share", "comparison": "<=", "threshold": 0.090},
-        {"metric_key": "bias", "comparison": "between", "threshold": [-1.0, 2.0]},
-    ],
-    "test_gate": {"max_test_to_val_mae": 1.05},
-    "output": {
-        "prediction_column": "eta_minutes",
-        "decimals": 1,
-        "context_columns": ["tpep_pickup_datetime", "PULocationID", "DOLocationID"],
-    },
-}
+CONFIG_PATH = PROJECT_ROOT / "config.yaml"
+CONFIG_SECTIONS = (
+    "paths",
+    "problem",
+    "split",
+    "cleaning",
+    "features",
+    "recipe",
+    "model",
+    "validation",
+    "business",
+    "quality_gates",
+    "test_gate",
+    "output",
+    "logging",
+)
+# Every setting lives in config.yaml; the paths inside it are resolved at run time.
+SETTINGS = config.load_config(CONFIG_PATH, required_sections=CONFIG_SECTIONS)
 
 
 def _path(key: str) -> Path:
@@ -157,6 +57,31 @@ def _feature_columns() -> list[str]:
     """All model inputs, in group order: numeric, categorical, target-encoded."""
     groups = SETTINGS["features"]
     return groups["numeric"] + groups["categorical"] + groups["target_encoded"]
+
+
+def configure_logging() -> None:
+    """Configure logging once per run: terminal and log file, one format, level from SETTINGS.
+
+    Replaces only the handlers it added before, so a second call never duplicates lines
+    and pytest's own capture handler stays in place.
+    """
+    root = logging.getLogger()
+    names = ("pipeline-terminal", "pipeline-file")
+    for handler in [old for old in root.handlers if old.get_name() in names]:
+        root.removeHandler(handler)
+        handler.close()
+    log_path = _path("log_file")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter(SETTINGS["logging"]["format"])
+    handlers = (
+        logging.StreamHandler(),
+        logging.FileHandler(log_path, encoding="utf-8"),
+    )
+    for name, handler in zip(names, handlers):
+        handler.set_name(name)
+        handler.setFormatter(formatter)
+        root.addHandler(handler)
+    root.setLevel(SETTINGS["logging"]["level"])
 
 
 def _validation_arguments(training: bool) -> dict:
@@ -197,8 +122,12 @@ def split_data(
     Outputs: X_train, X_val, X_test, y_train, y_val, y_test.
     Why: split before anything is fitted; production always predicts the future.
     """
-    # TODO: replace print with logging (Session 10)
-    print(f"Splitting {len(X):,} rows: test {test_size:.0%}, validation {val_size:.0%}")
+    logger.info(
+        "Splitting %s rows: test %.0f%%, validation %.0f%%",
+        len(X),
+        test_size * 100,
+        val_size * 100,
+    )
     if not 0 < test_size < 1 or not 0 < val_size < 1 or test_size + val_size >= 1:
         raise ValueError(
             "test_size and val_size must be in (0, 1) and sum to less than 1"
@@ -311,11 +240,15 @@ def _report_gates(model, splits: tuple) -> None:
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
     val_metrics = evaluate.evaluate_model(model, x_val, y_val, problem_type, **business)
     status = check_quality_gates(val_metrics, SETTINGS["quality_gates"])
-    # TODO: replace print with logging (Session 10)
     for key, result in status.items():
-        print(f"Gate {key}: {val_metrics[key]:.3f} -> {result.upper()}")
+        level = logging.INFO if result == "met" else logging.WARNING
+        logger.log(level, "Gate %s: %.3f -> %s", key, val_metrics[key], result.upper())
     all_met = all(result == "met" for result in status.values())
-    print(f"Validation gates: {'all met' if all_met else 'NOT met: not for release'}")
+    logger.log(
+        logging.INFO if all_met else logging.WARNING,
+        "Validation gates: %s",
+        "all met" if all_met else "NOT met: not for release",
+    )
     _report_test_audit(model, x_test, y_test, val_metrics["mae"])
 
 
@@ -329,9 +262,13 @@ def _report_test_audit(
     )
     ratio = test_metrics["mae"] / val_mae
     limit = SETTINGS["test_gate"]["max_test_to_val_mae"]
-    verdict = "met" if ratio <= limit else "NOT met"
-    print(
-        f"Test audit (reported only): test/validation mae {ratio:.2f}, limit {limit}: {verdict}"
+    met = ratio <= limit
+    logger.log(
+        logging.INFO if met else logging.WARNING,
+        "Test audit (reported only): test/validation mae %.2f, limit %s: %s",
+        ratio,
+        limit,
+        "met" if met else "NOT met",
     )
 
 
@@ -356,8 +293,7 @@ def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
 
 def run() -> None:
     """Run every step in order; main.py only calls other modules and owns the order."""
-    # TODO: replace print with logging (Session 10)
-    print("RideQuote pipeline: start")
+    logger.info("RideQuote pipeline: start")
     zone_table = utils.load_csv(_path("zone_table"))
     cleaned = _prepare_training_data(zone_table)
     splits = _split_by_time(cleaned)
@@ -366,15 +302,17 @@ def run() -> None:
     utils.save_model(model, _path("model"))
     _quote_bookings(model, zone_table)
     for key in ("processed_data", "model", "predictions"):
-        print(f"Saved {key}: {_path(key)}")
+        logger.info("Saved %s: %s", key, _path(key))
 
 
 def main() -> None:
-    """Entry point: run the pipeline; bad data or config stops it with one line and exit code 1."""
+    """Entry point: configure logging and run; bad data or config logs an error and exits 1."""
+    configure_logging()
+    logger.info("Using config %s", CONFIG_PATH)
     try:
         run()
     except (ValueError, OSError, KeyError) as exc:
-        print(f"Pipeline stopped: {exc}", file=sys.stderr)
+        logger.exception("Pipeline stopped: %s", exc)
         raise SystemExit(1) from exc
 
 

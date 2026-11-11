@@ -6,7 +6,11 @@ Used by: main.py, after clean_data.py (training and inference), before the split
 Why: bad data stops the run before training or quoting; validation never repairs anything.
 """
 
+import logging
+
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def _check_columns(
@@ -100,9 +104,8 @@ def validate_dataframe(
     Outputs: True when every rule holds.
     Why: bad data stops the run here with a message naming the rule; nothing is ever repaired.
     """
-    # TODO: replace print with logging (Session 10)
-    print(
-        f"Validating {len(df):,} rows against {len(required_columns)} required columns"
+    logger.info(
+        "Validating %s rows against %s required columns", len(df), len(required_columns)
     )
     _check_columns(df, required_columns, allowed_columns)
     _check_zone_range(df, zone_columns, valid_zone_range)

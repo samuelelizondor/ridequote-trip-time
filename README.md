@@ -39,7 +39,7 @@ Rule: the model must make at least 10% fewer errors than today's lookup on every
 
 The bias range is asymmetric because short quotes make riders late. The ±3 min tolerance and the bias range are assumptions for the product owner to confirm. Limit: under 0.2 s per quote (about 24 ms measured).
 
-Current model (reproduced by the notebook pipeline): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass. Test and February were used during development, so the final check is March 2024, held back and scored once.
+Current model (reproduced by the modular pipeline, python -m src.main): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass. Test and February were used during development, so the final check is March 2024, held back and scored once.
 
 ### Solution
 
@@ -81,7 +81,6 @@ Scales to: green taxis and for-hire vehicles, and other cities with zone-based t
 
 ### Open gaps
 
-- Model numbers reproduced by the modular pipeline (python -m src.main)
 - Validate on RideQuote's own trips, including the requested pickup time
 - Product owner to confirm the ±3 min tolerance, bias range and 10% rule
 - Pilot to confirm the break-even assumptions

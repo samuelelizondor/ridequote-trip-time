@@ -7,6 +7,8 @@ Used by: main.py, which checks the quality gates on the validation metrics.
 Why: gates are judged on these numbers, so keys, signs and units must be exactly as agreed.
 """
 
+import logging
+
 import numpy as np
 import pandas as pd
 from sklearn.metrics import (
@@ -17,6 +19,8 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.pipeline import Pipeline
+
+logger = logging.getLogger(__name__)
 
 
 def _regression_scores(
@@ -66,8 +70,7 @@ def evaluate_model(
     fractions); classification keys roc_auc, pr_auc.
     Why: the quality gates read these keys, so names, signs and units never change.
     """
-    # TODO: replace print with logging (Session 10)
-    print(f"Evaluating {problem_type} model on {len(X_eval):,} rows")
+    logger.info("Evaluating %s model on %s rows", problem_type, len(X_eval))
     if len(X_eval) == 0:
         raise ValueError("X_eval is empty; check the split sizes in SETTINGS['split']")
     if len(X_eval) != len(y_eval):

@@ -6,11 +6,15 @@ Used by: main.py builds it, train.py fits it, the saved Pipeline reuses it at in
 Why: medians, categories and typical trip times are learned after the split, never before.
 """
 
+import logging
+
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler, TargetEncoder
+
+logger = logging.getLogger(__name__)
 
 
 def _check_column_groups(groups: dict[str, list[str]]) -> None:
@@ -56,8 +60,7 @@ def get_feature_preprocessor(
     Outputs: an unfitted ColumnTransformer with numeric, categorical and zones steps.
     Why: one recipe for training and inference; train.py fits it on the training split only.
     """
-    # TODO: replace print with logging (Session 10)
-    print("Building the unfitted feature recipe (numeric, categorical, zones)")
+    logger.info("Building the unfitted feature recipe (numeric, categorical, zones)")
     _check_column_groups(
         {
             "numeric_columns": numeric_columns,

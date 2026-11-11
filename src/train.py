@@ -7,6 +7,8 @@ Used by: main.py; evaluate.py, utils.save_model and infer.py use what it returns
 Why: the only .fit() in src/, so nothing else learns from validation or test rows.
 """
 
+import logging
+
 import pandas as pd
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
@@ -16,6 +18,8 @@ from sklearn.ensemble import (
 )
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.pipeline import Pipeline
+
+logger = logging.getLogger(__name__)
 
 # Supported estimators per (problem_type, model_type); model_params["model_type"] picks one.
 _ESTIMATORS = {
@@ -33,9 +37,8 @@ def _build_estimator(problem_type: str, model_params: dict, random_state: int):
             f"Unknown problem_type '{problem_type}'; use classification or regression"
         )
     params = dict(model_params)  # copy: SETTINGS["model"] is never changed
-    model_type = params.pop(
-        "model_type", "hist_gradient_boosting"
-    )  # contract allows no params
+    # model_type falls back to the default because the contract allows no params
+    model_type = params.pop("model_type", "hist_gradient_boosting")
     estimator_class = _ESTIMATORS.get((problem_type, model_type))
     if estimator_class is None:
         raise ValueError(f"Unknown model_type '{model_type}' for {problem_type}")
@@ -59,8 +62,7 @@ def train_model(
     Outputs: a fitted Pipeline with steps "preprocess" and "model".
     Why: the only .fit() in src/; fitting recipe and model together keeps inference identical.
     """
-    # TODO: replace print with logging (Session 10)
-    print(f"Training {problem_type} model on {len(X_train):,} rows")
+    logger.info("Training %s model on %s rows", problem_type, len(X_train))
     if len(X_train) != len(y_train):
         raise ValueError(
             f"X_train and y_train have different lengths: {len(X_train)} vs {len(y_train)}"
