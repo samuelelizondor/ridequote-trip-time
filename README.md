@@ -39,7 +39,7 @@ Rule: the model must make at least 10% fewer errors than today's lookup on every
 
 The bias range is asymmetric because short quotes make riders late. The ±3 min tolerance and the bias range are assumptions for the product owner to confirm. Limit: under 0.2 s per quote (about 24 ms measured).
 
-Current model (reproduced by the modular pipeline, python -m src.main): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass on the validation and test splits. Final check (March 2024, held back and scored once with the released model, `notebooks/final_check_2024_03.ipynb`): mae 3.79, on-time 57.6%, big misses 6.7%, bias -1.13. Two gates are not met: `bias` (limit -1.0) and `on_time_share` (57.7%). Quotes drifted short one month after validation, the risk listed below; nothing was retuned on this result.
+Current model (reproduced by the modular pipeline, `python -m src.main`): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass on the validation and test splits. Final check (March 2024, held back and scored once with the released model, `notebooks/final_check_2024_03.ipynb`): mae 3.79, on-time 57.6%, big misses 6.7%, bias -1.13. Two gates are not met: `bias` (limit -1.0) and `on_time_share` (57.7%). Quotes drifted short one month after validation, the risk listed below; nothing was retuned on this result.
 
 ### Solution
 
@@ -144,4 +144,13 @@ TEAM_BRIEF.md      team decisions and contracts
 
 ### Owners
 
-Samuel Elizondo Ramirez (@samuelelizondor): all modules, solo project.
+This project was developed collaboratively by the team. Each team member owned the implementation and testing of their assigned modules, integrated their work into the repository, ran the relevant tests, opened the corresponding pull request, and acted as the point of contact for their module. Every pull request was reviewed by another team member.
+
+**Repository administrator:** Samuel Elizondo Ramírez (@samuelelizondor)
+
+- **Samuel Elizondo Ramírez (@samuelelizondor):** team setup, `config.py`, `main.py`, and pipeline test
+- **Aryo Wicaksono (@aryoar):** `utils.py`, `load_data.py`
+- **Jeevan Sreekumar (@jeevansree):** `clean_data.py`
+- **Marc Mansour (@MarcMansour02):** `validate.py`
+- **Rebeca Soriano Abejón (@rebecasorianoo):** `features.py`, `train.py`
+- **Rafael Sastre Perelló (@rsastreper):** `evaluate.py`, `infer.py`
