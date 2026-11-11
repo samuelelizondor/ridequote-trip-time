@@ -265,3 +265,29 @@ def test_unit_fallback_with_missing_zone_file_raises(tmp_path, monkeypatch):
 
     with pytest.raises(FileNotFoundError, match="missing.csv"):
         clean_dataframe(_make_raw_df())
+
+
+def test_unit_fallback_fills_only_the_missing_input(tmp_path, monkeypatch):
+    """Passing one input uses it as given; only the missing one comes from config.yaml."""
+    from src import config
+
+    _make_zone_table().to_csv(tmp_path / "zones.csv", index=False)
+    monkeypatch.setattr(
+        config, "CONFIG_PATH", _write_fallback_config(tmp_path, "zones.csv")
+    )
+    explicit = clean_dataframe(
+        _make_raw_df(),
+        target_column="duration_min",
+        zone_table=_make_zone_table(),
+        rules=_make_rules(),
+    )
+
+    only_rules = clean_dataframe(
+        _make_raw_df(), target_column="duration_min", rules=_make_rules()
+    )
+    only_zones = clean_dataframe(
+        _make_raw_df(), target_column="duration_min", zone_table=_make_zone_table()
+    )
+
+    pd.testing.assert_frame_equal(only_rules, explicit)
+    pd.testing.assert_frame_equal(only_zones, explicit)
