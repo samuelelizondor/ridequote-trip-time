@@ -13,6 +13,9 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
+# The one place that knows where config.yaml lives (repo root); main.py and clean_data.py use it.
+CONFIG_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
+
 
 def load_config(config_path: Path, required_sections: tuple[str, ...] = ()) -> dict:
     """Read config.yaml with yaml.safe_load; stop the run if the file or a section is missing.

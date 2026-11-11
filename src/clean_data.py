@@ -1,6 +1,6 @@
 """Clean step: fixed cleaning rules plus booking-time inputs derived with the zone table.
 
-Inputs: raw trips (load_data), the zone table and SETTINGS["cleaning"] (all passed by main.py).
+Inputs: raw trips, zone table and SETTINGS["cleaning"] (from main.py; bare calls: config.yaml).
 Outputs: the cleaned DataFrame; training mode adds the label and drops untrusted rows.
 Used by: main.py, before validate.py; the same derivations serve training and inference.
 Why: no post-trip leakage, no bad labels, no training-serving skew; inference keeps every row.
@@ -11,19 +11,29 @@ import logging
 import numpy as np
 import pandas as pd
 
+from src import config, utils
+
 logger = logging.getLogger(__name__)
 
 
-def _check_inputs(zone_table: pd.DataFrame | None, rules: dict | None) -> None:
-    """Stop the run if the zone table or the cleaning rules were not passed in."""
-    if zone_table is None:
-        raise ValueError(
-            "No zone table passed: main.py must load it and pass zone_table"
-        )
+def _resolve_inputs(zone_table: pd.DataFrame | None, rules: dict | None) -> tuple:
+    """Fall back to config.yaml when the zone table or the rules are not passed (contract calls)."""
+    if zone_table is not None and rules is not None:
+        return zone_table, rules
+    settings = config.load_config(
+        config.CONFIG_PATH, required_sections=("paths", "cleaning")
+    )
     if rules is None:
-        raise ValueError(
-            "No cleaning rules passed: main.py must pass rules=SETTINGS['cleaning']"
+        logger.info(
+            "No cleaning rules passed: using the cleaning section of %s",
+            config.CONFIG_PATH,
         )
+        rules = settings["cleaning"]
+    if zone_table is None:
+        zone_path = config.CONFIG_PATH.parent / settings["paths"]["zone_table"]
+        logger.info("No zone table passed: loading %s", zone_path)
+        zone_table = utils.load_csv(zone_path)
+    return zone_table, rules
 
 
 def _parse_pickup_times(df: pd.DataFrame, rules: dict) -> pd.Series:
@@ -143,14 +153,15 @@ def clean_dataframe(
     """Apply fixed cleaning rules and derive booking-time inputs.
 
     Inputs: df_raw, raw trips or bookings; target_column, given in training mode, None for
-    inference; zone_table, the zone reference table; rules, SETTINGS["cleaning"].
+    inference; zone_table, the zone table; rules, SETTINGS["cleaning"] (both from config.yaml
+    if None).
     Outputs: a new cleaned DataFrame with a fresh index; training mode adds target_column.
     Why: one function for both modes, so training and inference derive inputs identically;
     inference never drops a booking.
     """
     mode = "training" if target_column is not None else "inference"
     logger.info("Cleaning %s rows (%s mode)", len(df_raw), mode)
-    _check_inputs(zone_table, rules)
+    zone_table, rules = _resolve_inputs(zone_table, rules)
     df = df_raw.copy()  # never modify the caller's DataFrame
     pickup = _parse_pickup_times(df, rules)
     if target_column is not None:
