@@ -1,8 +1,8 @@
 """Tests for src/clean_data.py: fixed cleaning rules and booking-time inputs.
 
 Unit tests check training-mode filtering and derived values, that the input is never modified,
-and that missing inputs or bad pickup times stop the run; the integration test checks inference
-mode keeps every booking and passes validate_dataframe.
+that bad pickup times stop the run, and that a bare contract call falls back to config.yaml;
+the integration test checks inference mode keeps every booking and passes validate_dataframe.
 """
 
 import numpy as np
@@ -179,14 +179,9 @@ def test_unit_input_dataframes_are_not_modified():
     pd.testing.assert_frame_equal(zones, zones_before)
 
 
-def test_unit_missing_inputs_and_bad_pickup_times_raise():
-    """Missing zone table or rules, or a missing/unparseable pickup time, stop the run with a clear error."""
+def test_unit_bad_pickup_times_raise():
+    """A missing or unparseable pickup time stops the run with a clear error (both modes)."""
     raw = _make_raw_df()
-
-    with pytest.raises(ValueError, match="zone table"):
-        clean_dataframe(raw, zone_table=None, rules=_make_rules())
-    with pytest.raises(ValueError, match="rules"):
-        clean_dataframe(raw, zone_table=_make_zone_table(), rules=None)
 
     bad = raw.copy()
     bad.loc[0, "tpep_pickup_datetime"] = "not a date"
@@ -228,3 +223,45 @@ def test_integration_inference_keeps_every_booking_and_passes_validate():
             rules["columns"]["dropoff_zone"],
         ],
     )
+
+
+def _write_fallback_config(tmp_path, zone_table_file: str):
+    """Write a config.yaml with the test cleaning rules and a zone_table path; return its path."""
+    import yaml
+
+    settings = {"paths": {"zone_table": zone_table_file}, "cleaning": _make_rules()}
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    return path
+
+
+def test_unit_bare_contract_call_falls_back_to_config(tmp_path, monkeypatch):
+    """Without zone_table and rules, clean_dataframe reads both through config.yaml (rule 5)."""
+    from src import config
+
+    _make_zone_table().to_csv(tmp_path / "zones.csv", index=False)
+    monkeypatch.setattr(
+        config, "CONFIG_PATH", _write_fallback_config(tmp_path, "zones.csv")
+    )
+
+    fallback = clean_dataframe(_make_raw_df(), target_column="duration_min")
+    explicit = clean_dataframe(
+        _make_raw_df(),
+        target_column="duration_min",
+        zone_table=_make_zone_table(),
+        rules=_make_rules(),
+    )
+
+    pd.testing.assert_frame_equal(fallback, explicit)
+
+
+def test_unit_fallback_with_missing_zone_file_raises(tmp_path, monkeypatch):
+    """If the configured zone table file is missing, the fallback stops with the path in the error."""
+    from src import config
+
+    monkeypatch.setattr(
+        config, "CONFIG_PATH", _write_fallback_config(tmp_path, "missing.csv")
+    )
+
+    with pytest.raises(FileNotFoundError, match="missing.csv"):
+        clean_dataframe(_make_raw_df())

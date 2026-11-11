@@ -48,10 +48,11 @@ def test_unit_bad_config_files_raise(tmp_path):
 
 def test_integration_repo_config_loads_with_every_section_main_needs():
     """The repo's config.yaml loads with main.py's sections; quoted YAML values arrive intact."""
+    from src import config
     from src import main as pipeline
 
     settings = load_config(
-        pipeline.CONFIG_PATH, required_sections=pipeline.CONFIG_SECTIONS
+        config.CONFIG_PATH, required_sections=pipeline.CONFIG_SECTIONS
     )
 
     comparisons = {gate["comparison"] for gate in settings["quality_gates"]}
