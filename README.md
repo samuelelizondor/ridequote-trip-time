@@ -39,7 +39,7 @@ Rule: the model must make at least 10% fewer errors than today's lookup on every
 
 The bias range is asymmetric because short quotes make riders late. The ±3 min tolerance and the bias range are assumptions for the product owner to confirm. Limit: under 0.2 s per quote (about 24 ms measured).
 
-Current model (reproduced by the modular pipeline, python -m src.main): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass. Test and February were used during development, so the final check is March 2024, held back and scored once.
+Current model (reproduced by the modular pipeline, python -m src.main): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass. Final check (March 2024, held back and scored once with the released model, `notebooks/final_check_2024_03.ipynb`): mae 3.79, on-time 57.6%, big misses 6.7%, bias -1.13. Two gates are not met: `bias` (limit -1.0) and `on_time_share` (57.7%). Quotes drifted short one month after validation, the risk listed below; nothing was retuned on this result.
 
 ### Solution
 
@@ -81,8 +81,67 @@ Scales to: green taxis and for-hire vehicles, and other cities with zone-based t
 
 ### Open gaps
 
+- March 2024 final check misses the `bias` and `on_time_share` gates: retrain on recent months and monitor bias weekly before any pilot (product owner decides the release)
 - Validate on RideQuote's own trips, including the requested pickup time
 - Product owner to confirm the ±3 min tolerance, bias range and 10% rule
 - Pilot to confirm the break-even assumptions
 - Check performance on summer trips before the first summer
 - Not implemented in this project (production plan): the client pilot, lookup fallback when the model is down, rollback switch, monthly retraining, per-borough monitoring, range display and summer check
+
+## 2. How to use
+
+RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by time, trains, checks the quality gates and quotes new bookings. The business case above explains why.
+
+### Install
+
+```bash
+conda env create -f environment.yml
+conda activate ridequote-eta
+```
+
+### Data
+
+`data/` is git-ignored. Place the files at the paths set in `config.yaml`:
+
+- `data/raw/yellow_trips_2024_01.csv` (training trips)
+- `data/reference/taxi_zones.csv` (zone table)
+- `data/inference/new_bookings_2024_02.csv` (new bookings to quote)
+- `data/final_check/yellow_trips_2024_03.csv` (March final check, used only by the notebook)
+
+### Run
+
+```bash
+python -m src.main
+```
+
+Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data stops the run with exit code 1; gates that are not met are reported and the run finishes.
+
+### Test
+
+```bash
+pytest --cov=src --cov-branch
+flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
+```
+
+### Structure
+
+```text
+config.yaml        every setting: paths, cleaning rules, features, model, gates
+src/main.py        orchestrator: python -m src.main
+src/config.py      loads config.yaml
+src/load_data.py   reads the raw trips
+src/clean_data.py  cleaning rules and booking-time inputs
+src/validate.py    data checks: stops the run on bad data
+src/features.py    unfitted preprocessing recipe
+src/train.py       fits recipe and model (the only fit)
+src/evaluate.py    metrics for the quality gates
+src/infer.py       quotes new bookings
+src/utils.py       CSV and model read/write helpers
+tests/             one test file per module, plus the pipeline test
+notebooks/         final_check_2024_03.ipynb (March, scored once)
+TEAM_BRIEF.md      team decisions and contracts
+```
+
+### Owners
+
+Samuel Elizondo Ramirez (@samuelelizondor): all modules, solo project.
