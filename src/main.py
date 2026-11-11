@@ -28,7 +28,6 @@ from src import (
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 CONFIG_SECTIONS = (
     "paths",
     "problem",
@@ -45,7 +44,7 @@ CONFIG_SECTIONS = (
     "logging",
 )
 # Every setting lives in config.yaml; the paths inside it are resolved at run time.
-SETTINGS = config.load_config(CONFIG_PATH, required_sections=CONFIG_SECTIONS)
+SETTINGS = config.load_config(config.CONFIG_PATH, required_sections=CONFIG_SECTIONS)
 
 
 def _path(key: str) -> Path:
@@ -308,7 +307,7 @@ def run() -> None:
 def main() -> None:
     """Entry point: configure logging and run; bad data or config logs an error and exits 1."""
     configure_logging()
-    logger.info("Using config %s", CONFIG_PATH)
+    logger.info("Using config %s", config.CONFIG_PATH)
     try:
         run()
     except (ValueError, OSError, KeyError) as exc:
