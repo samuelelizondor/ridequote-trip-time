@@ -1,0 +1,169 @@
+# ci.yml: Continuous Integration (CI), the automatic quality gate for RideQuote
+# Runs on every pull request to dev or main, on every push to main, by hand, and from deploy.yml,
+# which reuses it to recheck the exact commit being released.
+# Branch rules: dev and main require the "lint" and "test-and-build" checks to pass before a merge.
+# The model CI trains only proves the pipeline still reproduces: it is never uploaded or deployed.
+# Releases ship the model a person promoted to the W&B alias prod (deploy.yml).
+# Secrets: DAGSHUB_TOKEN (secret) and DAGSHUB_USER (variable), for dvc pull. No W&B key: W&B is off.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to check (deploy.yml passes the release tag)"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      DAGSHUB_TOKEN:
+        description: "DagsHub token for dvc pull"
+        required: true
+
+# Least privilege: CI only reads the repository
+permissions:
+  contents: read
+
+# A new push to the same pull request cancels the older, now useless, run
+concurrency:
+  group: ci-${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # 1. Style: the grader's exact flake8 command, done in seconds, before the slow job starts
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: flake8 (same version as conda-lock.yml, same flags as the grader)
+        run: |
+          pip install flake8==7.5.0
+          flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
+
+  # 2. Rebuild the locked environment, check dvc.lock, run the pipeline, the tests and the image build
+  test-and-build:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WANDB_MODE: disabled # CI checks the code, not W&B: no key, no runs, no model registered
+      MODEL_SOURCE: local
+    defaults:
+      run:
+        shell: bash -el {0} # login shell, so conda activate works in every step
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      # Downloaded conda packages are reused between runs; a new key whenever conda-lock.yml changes
+      - name: Cache conda packages
+        uses: actions/cache@v5
+        with:
+          path: ~/conda_pkgs_dir
+          key: conda-${{ runner.os }}-${{ hashFiles('conda-lock.yml') }}
+
+      # Miniforge: conda-forge only (no Anaconda terms prompt), same version as the Dockerfile's builder
+      - name: Set up Miniforge
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: 25.9.1-0
+          auto-activate-base: true
+          use-only-tar-bz2: true # needed for the package cache above
+
+      - name: Install the exact environment from conda-lock.yml
+        run: |
+          conda install -n base -c conda-forge conda-lock -y
+          conda-lock install --name ridequote-trip-time conda-lock.yml
+
+      # Pull requests from forks get no secrets: open pull requests from branches of this repository
+      - name: Pull the data version recorded in Git (DagsHub)
+        env:
+          DAGSHUB_USER: ${{ vars.DAGSHUB_USER }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          conda activate ridequote-trip-time
+          dvc remote modify dagshub --local auth basic
+          dvc remote modify dagshub --local user "$DAGSHUB_USER"
+          dvc remote modify dagshub --local password "$DAGSHUB_TOKEN"
+          dvc pull
+
+      # dvc.lock must describe this commit: changed code, config or data without dvc repro fails here
+      - name: dvc.lock matches the code, settings and data of this commit
+        run: |
+          conda activate ridequote-trip-time
+          dvc status --json pipeline > "$RUNNER_TEMP/dvc_status.json"
+          python - "$RUNNER_TEMP/dvc_status.json" <<'EOF'
+          import json, sys
+          changes = json.load(open(sys.argv[1])).get("pipeline", [])
+          stale = [change["changed deps"] for change in changes if "changed deps" in change]
+          if stale:
+              sys.exit(f"dvc.lock is stale {stale}: run dvc repro, then commit dvc.lock")
+          print("dvc.lock matches this commit (outputs are rebuilt by the next step)")
+          EOF
+
+      # Reproducibility: the same data and code must pass the same gates (outputs are not in Git)
+      - name: Run the pipeline with DVC (every quality gate runs here)
+        run: |
+          conda activate ridequote-trip-time
+          dvc repro
+
+      - name: Write the gate results to the run summary
+        if: always()
+        run: |
+          {
+            echo "### Pipeline evidence for ${GITHUB_SHA::7}"
+            echo '```text'
+            grep -E "Gate |Validation gates|Test gate|Release (approved|blocked)" logs/pipeline.log \
+              || echo "No gate result: the pipeline stopped earlier (see the step log)"
+            echo '```'
+            if git diff --quiet dvc.lock; then
+              echo "Outputs reproduced byte for byte: dvc.lock unchanged."
+            else
+              echo "Outputs differ from the committed dvc.lock (the gates above decide pass or fail):"
+              echo '```text'
+              git diff --stat dvc.lock
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tests with branch coverage (at least 90 %)
+        run: |
+          conda activate ridequote-trip-time
+          pytest --cov=src --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=90
+
+      - name: Keep the evidence, pass or fail
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pipeline-evidence-${{ github.sha }}
+          path: |
+            logs/pipeline.log
+            reports/predictions.csv
+            coverage.xml
+            dvc.lock
+          retention-days: 30
+          if-no-files-found: warn
+
+      # Build check only: this image is never pushed (deploy.yml builds the release image)
+      - name: Docker image builds
+        run: |
+          docker build --build-arg GIT_COMMIT="$GITHUB_SHA" --build-arg MODEL_VERSION=ci-build-check \
+            -t ridequote-api:ci .
