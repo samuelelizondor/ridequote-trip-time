@@ -81,12 +81,14 @@ jobs:
           key: conda-${{ runner.os }}-${{ hashFiles('conda-lock.yml') }}
 
       # Miniforge: conda-forge only (no Anaconda terms prompt), same version as the Dockerfile's builder.
-      # No use-only-tar-bz2: recent conda-forge packages (conda-lock 4.x) exist only as .conda files
+      # No use-only-tar-bz2: recent conda-forge packages (conda-lock 4.x) exist only as .conda files.
+      # activate-environment: base, so the conda-lock installed into base is on the PATH
+      # (the action's default is an empty environment called "test")
       - name: Set up Miniforge
         uses: conda-incubator/setup-miniconda@v3
         with:
           miniforge-version: 25.9.1-0
-          auto-activate-base: true
+          activate-environment: base
 
       # conda-lock 4.1.0: the version conda-lock.yml itself pins
       - name: Install the exact environment from conda-lock.yml
