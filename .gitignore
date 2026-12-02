@@ -43,3 +43,6 @@ reports/**
 
 # Pipeline logs: written by every run, never committed
 logs/
+
+# W&B local run files: the runs themselves live in the W&B project
+wandb/

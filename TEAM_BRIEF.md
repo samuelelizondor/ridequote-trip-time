@@ -81,6 +81,8 @@ Decisions: clean_data fallback: a bare contract call reads rules and the zone ta
 
 Decisions: data versioning: the four CSVs are tracked with DVC and stored on DagsHub (remote `dagshub`, token only in `.dvc/config.local`); `.gitignore` ignores data files (`data/**/*.csv`), never data folders, because DVC skips ignored folders; `dvc.yaml` is one stage, `python -m src.main`, with paths read from `config.yaml`; commit `dvc.lock` after every `dvc repro`
 
+Decisions: tracking: W&B, all calls in `src/tracking.py`; every helper accepts `run=None` and does nothing, so tests (`tests/conftest.py` sets `WANDB_MODE=disabled`) and CI run without W&B; names in `config.yaml` `wandb` (project `ridequote-trip-time`, model `trip_time_model`), secrets in `.env` (`WANDB_API_KEY`, `WANDB_ENTITY`, `WANDB_MODE`, loaded by python-dotenv in `main()`, shell values win; `.env.example` committed with names only); online without a key stops the run before training; each run stores the config, the Git commit (`-dirty` when tracked files changed) and the raw-data md5 from its `.dvc` pointer, logs `val/`, `test/` and `gates/` (1 met, 0 not); the model is registered only after `Release approved` and `save_model`, with the lineage as metadata; a blocked or stopped run is closed with exit code 1 (failed in W&B); promoting a version to `prod` is a manual release step
+
 ## Team authorship and module ownership
 
 This project was developed collaboratively by the team. Each team member owned the implementation and testing of their assigned modules, integrated their work into the repository, ran the relevant tests, opened the corresponding pull request, and acted as the point of contact for their module. Every pull request was reviewed by another team member.

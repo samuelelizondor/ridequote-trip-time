@@ -188,6 +188,68 @@ def test_integration_main_blocks_release_when_the_test_gate_fails(
     assert "Test gate: NOT met" in caplog.text
 
 
+def test_integration_main_tracks_the_run_and_registers_a_gated_model(
+    tmp_path, monkeypatch, fake_wandb
+):
+    """Gates met: W&B gets every metric and gate result, one model version, and exit code 0."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    _loosen_gates(monkeypatch)
+
+    pipeline.main()
+
+    settings = pipeline.SETTINGS
+    logged = fake_wandb.logged
+    assert {"val/mae", "val/bias", "test/mae", "gates/test_to_val_mae"} <= set(logged)
+    assert logged["gates/mae"] == 1.0 and logged["gates/test"] == 1.0
+    assert set(fake_wandb.init_kwargs["config"]["lineage"]) == {
+        "git_commit",
+        "raw_data_md5",
+    }
+    (artifact,) = fake_wandb.artifacts
+    assert artifact.name == settings["wandb"]["model_name"]
+    assert artifact.files == [str(tmp_path / settings["paths"]["model"])]
+    assert artifact.metadata == fake_wandb.init_kwargs["config"]["lineage"]
+    assert fake_wandb.exit_code == 0
+
+
+def test_integration_main_tracks_a_blocked_run_as_failed_with_no_model(
+    tmp_path, monkeypatch, fake_wandb
+):
+    """Real gates on tiny data are not met: the gate results reach W&B, no model, exit code 1."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit):
+        pipeline.main()
+
+    gate_results = {
+        key: value
+        for key, value in fake_wandb.logged.items()
+        if key.startswith("gates/")
+    }
+    assert 0.0 in gate_results.values()
+    assert not fake_wandb.artifacts
+    assert fake_wandb.exit_code == 1
+
+
+def test_integration_main_exits_1_when_tracking_is_on_without_a_key(
+    tmp_path, monkeypatch, fake_wandb, caplog
+):
+    """W&B online but no WANDB_API_KEY: one 'Pipeline stopped' error before any training, exit 1."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    monkeypatch.delenv("WANDB_API_KEY")
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    assert stopped.value.code == 1
+    assert "WANDB_API_KEY is not set" in caplog.text
+    assert not (tmp_path / pipeline.SETTINGS["paths"]["processed_data"]).exists()
+    assert fake_wandb.exit_code is None
+
+
 def test_integration_main_exits_1_when_zone_table_is_missing(
     tmp_path, monkeypatch, caplog
 ):

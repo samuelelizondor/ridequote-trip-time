@@ -12,6 +12,8 @@ dependencies:
   - scikit-learn>=1.9  # KFold as TargetEncoder cv; the saved model loads only with a matching version
   - joblib
   - pyyaml  # reads config.yaml (yaml.safe_load)
+  - python-dotenv  # loads .env (W&B key, entity, mode) in main.py
+  - wandb  # experiment tracking and model registry (src/tracking.py)
 
   # Data and pipeline versioning: data on DagsHub, dvc.yaml and dvc.lock in Git
   - dvc=3.67.1

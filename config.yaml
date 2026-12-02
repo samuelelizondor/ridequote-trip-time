@@ -137,3 +137,12 @@ output:
 logging:
   level: INFO
   format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+
+# W&B experiment tracking and model registry: names only. The API key, entity and mode come
+# from .env (see .env.example); WANDB_MODE=disabled turns tracking off (tests, CI)
+wandb:
+  enabled: true
+  project: ridequote-trip-time
+  job_type: training-pipeline
+  tags: [hist-gradient-boosting, quantile-0.58]
+  model_name: trip_time_model  # registry name: each gated run adds a version (v0, v1, ...)
