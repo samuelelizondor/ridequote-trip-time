@@ -1,7 +1,8 @@
-"""Validate step: check cleaned data against the agreed rules; return True or raise ValueError.
+"""Validate step: check cleaned data against the agreed rules; return True or raise an error.
 
-Inputs: the cleaned DataFrame, required and allowed columns, SETTINGS["validation"] rules.
-Outputs: True when every rule holds; otherwise a ValueError naming the broken rule.
+Inputs: the cleaned DataFrame, required, allowed and numeric columns, SETTINGS["validation"] rules.
+Outputs: True when every rule holds; TypeError if the input is not a DataFrame (a wiring bug);
+otherwise a ValueError naming the broken rule (bad data).
 Used by: main.py, after clean_data.py (training and inference), before the split or predict.
 Why: bad data stops the run before training or quoting; validation never repairs anything.
 """
@@ -9,8 +10,17 @@ Why: bad data stops the run before training or quoting; validation never repairs
 import logging
 
 import pandas as pd
+from pandas.api.types import is_numeric_dtype
 
 logger = logging.getLogger(__name__)
+
+
+def _check_input_type(df: object) -> None:
+    """Raise TypeError if the input is not a DataFrame: a wiring bug, not bad data."""
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError(
+            f"validate_dataframe needs a pandas DataFrame, got {type(df).__name__}"
+        )
 
 
 def _check_columns(
@@ -28,6 +38,23 @@ def _check_columns(
             raise ValueError(
                 f"Columns outside the data contract: {extra}; remove them before the pipeline"
             )
+
+
+def _check_numeric_types(df: pd.DataFrame, numeric_columns: list[str] | None) -> None:
+    """Stop the run if a numeric column holds text or dates (the source format changed)."""
+    columns = numeric_columns or []
+    missing = [column for column in columns if column not in df.columns]
+    if missing:
+        raise ValueError(f"Numeric-type rule names columns not in the data: {missing}")
+    wrong = {
+        column: str(df[column].dtype)
+        for column in columns
+        if not is_numeric_dtype(df[column])
+    }
+    if wrong:
+        raise ValueError(
+            f"Columns must be numeric but are not: {wrong}; fix the source data"
+        )
 
 
 def _check_zone_range(
@@ -75,6 +102,10 @@ def _check_target(
         raise ValueError(
             f"Target column {target_column} not found; check SETTINGS['problem']"
         )
+    if not is_numeric_dtype(df[target_column]):
+        raise ValueError(
+            f"{target_column} must be numeric, got {df[target_column].dtype}"
+        )
     missing = df[target_column].isna()
     if missing.any():
         raise ValueError(f"{int(missing.sum())} row(s) have no {target_column} value")
@@ -96,18 +127,22 @@ def validate_dataframe(
     target_range: list[float] | None = None,
     allowed_columns: list[str] | None = None,
     zone_columns: list[str] | None = None,
+    numeric_columns: list[str] | None = None,
 ) -> bool:
-    """Return True if the data meets every rule, otherwise raise ValueError.
+    """Return True if the data meets every rule, otherwise raise TypeError or ValueError.
 
     Inputs: df, cleaned data; required_columns; target_column (training only); rule values from
-    SETTINGS["validation"]; allowed_columns, the data contract; zone_columns, the zone ID columns.
-    Outputs: True when every rule holds.
+    SETTINGS["validation"]; allowed_columns, the data contract; zone_columns, the zone ID columns;
+    numeric_columns, the columns that must hold numbers.
+    Outputs: True when every rule holds; TypeError if df is not a DataFrame; ValueError otherwise.
     Why: bad data stops the run here with a message naming the rule; nothing is ever repaired.
     """
+    _check_input_type(df)
     logger.info(
         "Validating %s rows against %s required columns", len(df), len(required_columns)
     )
     _check_columns(df, required_columns, allowed_columns)
+    _check_numeric_types(df, numeric_columns)
     _check_zone_range(df, zone_columns, valid_zone_range)
     _check_non_negative(df, non_negative_columns)
     _check_target(df, target_column, target_range)

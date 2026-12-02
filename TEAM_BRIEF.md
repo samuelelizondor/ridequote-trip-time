@@ -25,7 +25,7 @@ Split: time-ordered (sort by `tpep_pickup_datetime`, `shuffle=False`); test 0.15
 
 ## Rules, contract and decisions
 
-Validation rules: zone IDs within 1-265 (app and zone map out of sync); no negative `passenger_count` or `straight_km` (broken export); target within 1-180 min (labels already cleaned); no column outside the data contract (personal data slipping in) (README Risks, notebook §6)
+Validation rules: zone IDs within 1-265 (app and zone map out of sync); no negative `passenger_count` or `straight_km` (broken export); target within 1-180 min (labels already cleaned); no column outside the data contract (personal data slipping in); zone IDs, numeric features and the target hold numbers (source format changed); input that is not a DataFrame raises `TypeError`, every data rule raises `ValueError` (README Risks, notebook §6)
 
 README follow-ups: confirm ±3 min, bias range and 10% rule (non-blocking) -> product owner
 
@@ -35,7 +35,7 @@ README follow-ups: confirm ±3 min, bias range and 10% rule (non-blocking) -> pr
 
 Agreed extra parameters: `clean_dataframe(zone_table=None, rules=None)`, `main.py` always passes both; `None` falls back to `config.yaml` (`rules = cleaning` section, `zone_table = paths.zone_table`) per contract rule 5
 
-`validate_dataframe(non_negative_columns=None, valid_zone_range=None, target_range=None, allowed_columns=None, zone_columns=None)`
+`validate_dataframe(non_negative_columns=None, valid_zone_range=None, target_range=None, allowed_columns=None, zone_columns=None, numeric_columns=None)`
 
 `split_data(shuffle=True)`, main passes `False`
 
@@ -59,7 +59,7 @@ Decisions: config: no column names, paths or parameters as literals in `src/`; `
 
 Decisions: quality: radon complexity <= 10 per function; `src/` lines <= 100 (pylint default); no `# noqa` or other suppressions; 100% line and branch coverage
 
-Decisions: validate: `zone_columns` is a plain list; `main.py` fills `zone_columns` from the cleaning columns (`pickup_zone`, `dropoff_zone`) and `target_range` from cleaning's `min/max_minutes`, so each value is defined once; `main.py` always passes `allowed_columns` (training and inference); a rule naming a missing column raises
+Decisions: validate: `zone_columns` is a plain list; `main.py` fills `zone_columns` from the cleaning columns (`pickup_zone`, `dropoff_zone`) and `target_range` from cleaning's `min/max_minutes`, so each value is defined once; `main.py` always passes `allowed_columns` (training and inference); `numeric_columns` is the `features.numeric` group plus both zone ID columns; a rule naming a missing column raises
 
 Decisions: features: estimator settings (median, `most_frequent`, `handle_unknown="ignore"`, target_type continuous, dense one-hot) stay in `features.py` as the recipe; `random_state` and `target_encoder_folds` come from `config.yaml`; a non-list, empty or overlapping column group raises
 
