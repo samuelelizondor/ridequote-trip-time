@@ -61,8 +61,10 @@ def _feature_columns() -> list[str]:
 def configure_logging() -> None:
     """Configure logging once per run: terminal and log file, one format, level from SETTINGS.
 
-    Replaces only the handlers it added before, so a second call never duplicates lines
-    and pytest's own capture handler stays in place.
+    Inputs: none; reads SETTINGS["logging"] (format, level) and SETTINGS["paths"]["log_file"].
+    Outputs: None; the root logger writes to the terminal and the log file (folder created).
+    Why: every module logs through one setup; a second call replaces only the handlers it added
+    before, so lines are never duplicated and pytest's own capture handler stays in place.
     """
     root = logging.getLogger()
     names = ("pipeline-terminal", "pipeline-file")
@@ -158,7 +160,14 @@ def split_data(
 
 
 def check_quality_gate(metrics: dict[str, float], gate: dict) -> str:
-    """Return "met", "not met" or "not set" for one gate; a missing threshold never passes."""
+    """Compare one validation metric with its release gate.
+
+    Inputs: metrics, {metric_key: value} from evaluate_model; gate, one SETTINGS["quality_gates"]
+    entry with metric_key, comparison (">=", "<=" or "between") and threshold.
+    Outputs: "met", "not met" or "not set" (threshold is None); ValueError if the metric is
+    missing or the comparison is unknown.
+    Why: the release rule lives in config.yaml; a missing threshold never counts as a pass.
+    """
     key, comparison, threshold = (
         gate["metric_key"],
         gate["comparison"],
@@ -180,7 +189,12 @@ def check_quality_gate(metrics: dict[str, float], gate: dict) -> str:
 
 
 def check_quality_gates(metrics: dict[str, float], gates: list[dict]) -> dict[str, str]:
-    """Check every gate; returns {metric_key: "met" | "not met" | "not set"}."""
+    """Check every release gate against the validation metrics.
+
+    Inputs: metrics, {metric_key: value} from evaluate_model; gates, SETTINGS["quality_gates"].
+    Outputs: {metric_key: "met" | "not met" | "not set"}, one entry per gate.
+    Why: main.py reports every gate by name, so a failed gate is never hidden.
+    """
     return {gate["metric_key"]: check_quality_gate(metrics, gate) for gate in gates}
 
 
@@ -293,7 +307,12 @@ def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
 
 
 def run() -> None:
-    """Run every step in order; main.py only calls other modules and owns the order."""
+    """Run every pipeline step in order, from raw trips to quoted bookings.
+
+    Inputs: none; paths and settings come from SETTINGS (config.yaml).
+    Outputs: None; saves the processed data, the model and the predictions to SETTINGS["paths"].
+    Why: one place owns the order; main.py only calls other modules and never fits a model.
+    """
     logger.info("RideQuote pipeline: start")
     zone_table = utils.load_csv(_path("zone_table"))
     cleaned = _prepare_training_data(zone_table)
@@ -307,7 +326,13 @@ def run() -> None:
 
 
 def main() -> None:
-    """Entry point: configure logging and run; bad data or config logs an error and exits 1."""
+    """Entry point for python -m src.main: set up logging, then run the pipeline.
+
+    Inputs: none; reads config.yaml through SETTINGS.
+    Outputs: None; on a TypeError, ValueError, OSError or KeyError it logs "Pipeline stopped"
+    and exits with code 1.
+    Why: bad data or config stops the run with one logged error and an exit code scripts can check.
+    """
     configure_logging()
     logger.info("Using config %s", config.CONFIG_PATH)
     try:
