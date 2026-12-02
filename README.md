@@ -97,7 +97,10 @@ RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by 
 ```bash
 conda env create -f environment.yml
 conda activate ridequote-trip-time
+cp .env.example .env
 ```
+
+Fill in `.env` with your W&B API key ([wandb.ai/authorize](https://wandb.ai/authorize)) and W&B username. `.env` is git-ignored. To run without W&B, set `WANDB_MODE=disabled` there instead.
 
 ### Data
 
@@ -124,6 +127,8 @@ dvc repro
 
 Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data, or any gate not met (the four validation gates or the test gate), stops the run with exit code 1. A blocked run logs "Release blocked" and saves no model and no quotes. `dvc repro` deletes the old outputs before it runs, so a blocked run leaves no model behind, and `dvc.lock` is not updated.
 
+Every run is tracked in the W&B project `ridequote-trip-time`: the settings, the Git commit, the raw data's md5 (from its `.dvc` pointer), validation and test metrics, and each gate's result. Only a run that meets every gate registers the model, as a new version of `trip_time_model` (v0, v1, ...). A blocked run shows as failed, with its metrics but no model. Tests always run with W&B off.
+
 ### Test
 
 ```bash
@@ -141,6 +146,7 @@ data/**/*.dvc      DVC pointers to the CSVs on DagsHub
 src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
 src/logger.py      logging setup: terminal and log file, one format
+src/tracking.py    W&B: run, metrics, gate results, model registry
 src/load_data.py   reads the raw trips
 src/clean_data.py  cleaning rules and booking-time inputs
 src/validate.py    data checks: stops the run on bad data
@@ -149,7 +155,8 @@ src/train.py       fits recipe and model (the only fit)
 src/evaluate.py    metrics for the quality gates
 src/infer.py       quotes new bookings
 src/utils.py       CSV and model read/write helpers
-tests/             one test file per module, plus the pipeline test
+tests/             one test file per module, plus the pipeline test; conftest.py turns W&B off
+.env.example       names of the W&B secrets and switches (copy to .env)
 notebooks/         final_check_2024_03.ipynb (March, scored once)
 TEAM_BRIEF.md      team decisions and contracts
 ```

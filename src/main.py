@@ -1,7 +1,9 @@
 """Orchestrator: run the whole pipeline with one command, python -m src.main.
 
-Inputs: config.yaml (read through src/config.py); raw trips, zone table, bookings.
-Outputs: data/processed/clean.csv, models/model.joblib, reports/predictions.csv.
+Inputs: config.yaml (read through src/config.py); .env (W&B key, entity, mode); raw trips,
+zone table, bookings.
+Outputs: data/processed/clean.csv, models/model.joblib, reports/predictions.csv; one W&B run
+with metrics and gate results, and a registered model version when every gate is met.
 Flow: load, clean, validate, split by time, train, check the validation gates and the test gate;
 only if every gate is met: save the model, then clean, validate and quote the new bookings.
 Why: one entry point; main.py only calls other modules and owns the order and the split.
@@ -11,6 +13,7 @@ import logging
 from pathlib import Path
 
 import pandas as pd
+from dotenv import load_dotenv
 from sklearn.model_selection import train_test_split
 
 from src import (
@@ -20,6 +23,7 @@ from src import (
     features,
     infer,
     load_data,
+    tracking,
     train,
     utils,
     validate,
@@ -43,6 +47,7 @@ CONFIG_SECTIONS = (
     "test_gate",
     "output",
     "logging",
+    "wandb",
 )
 # Every setting lives in config.yaml; the paths inside it are resolved at run time.
 SETTINGS = config.load_config(config.CONFIG_PATH, required_sections=CONFIG_SECTIONS)
@@ -227,27 +232,36 @@ def _fit_model(x_train: pd.DataFrame, y_train: pd.Series):
     )
 
 
-def _check_release_gates(model, splits: tuple) -> bool:
+def _check_release_gates(model, splits: tuple, wb_run=None) -> bool:
     """Log every gate, validation then test (met / NOT met, never hidden); True if all met."""
     _, x_val, x_test, _, y_val, y_test = splits
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
     val_metrics = evaluate.evaluate_model(model, x_val, y_val, problem_type, **business)
     status = check_quality_gates(val_metrics, SETTINGS["quality_gates"])
+    tracking.log_metrics(wb_run, val_metrics, "val")
+    tracking.log_metrics(
+        wb_run, {key: result == "met" for key, result in status.items()}, "gates"
+    )
     for key, result in status.items():
-        level = logging.INFO if result == "met" else logging.WARNING
-        logger.log(level, "Gate %s: %.3f -> %s", key, val_metrics[key], result.upper())
+        logger.log(
+            logging.INFO if result == "met" else logging.WARNING,
+            "Gate %s: %.3f -> %s",
+            key,
+            val_metrics[key],
+            result.upper(),
+        )
     all_met = all(result == "met" for result in status.values())
     logger.log(
         logging.INFO if all_met else logging.WARNING,
         "Validation gates: %s",
         "all met" if all_met else "NOT met",
     )
-    test_met = _check_test_gate(model, x_test, y_test, val_metrics["mae"])
+    test_met = _check_test_gate(model, x_test, y_test, val_metrics["mae"], wb_run)
     return all_met and test_met
 
 
 def _check_test_gate(
-    model, x_test: pd.DataFrame, y_test: pd.Series, val_mae: float
+    model, x_test: pd.DataFrame, y_test: pd.Series, val_mae: float, wb_run=None
 ) -> bool:
     """Test gate: test mae must stay within the agreed ratio of validation mae; True if met."""
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
@@ -257,6 +271,8 @@ def _check_test_gate(
     ratio = test_metrics["mae"] / val_mae
     limit = SETTINGS["test_gate"]["max_test_to_val_mae"]
     met = ratio <= limit
+    tracking.log_metrics(wb_run, test_metrics, "test")
+    tracking.log_metrics(wb_run, {"test_to_val_mae": ratio, "test": met}, "gates")
     logger.log(
         logging.INFO if met else logging.WARNING,
         "Test gate: %s (test/validation mae %.2f, limit %s)",
@@ -286,12 +302,14 @@ def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
     return quotes
 
 
-def run() -> None:
+def run(wb_run=None, lineage: dict | None = None) -> None:
     """Run every pipeline step in order, from raw trips to quoted bookings.
 
-    Inputs: none; paths and settings come from SETTINGS (config.yaml).
-    Outputs: None; saves the processed data, the model and the predictions to SETTINGS["paths"];
-    raises ReleaseBlockedError, before the model is saved, if any gate is not met.
+    Inputs: wb_run, the W&B run or None (tracking off); lineage, the Git commit and raw-data md5
+    stored on the model version; paths and settings come from SETTINGS (config.yaml).
+    Outputs: None; saves the processed data, the model and the predictions to SETTINGS["paths"]
+    and registers the model in W&B; raises ReleaseBlockedError, before the model is saved or
+    registered, if any gate is not met.
     Why: one place owns the order, and a model that fails a gate never reaches models/ or a quote.
     """
     logger.info("RideQuote pipeline: start")
@@ -299,37 +317,51 @@ def run() -> None:
     cleaned = _prepare_training_data(zone_table)
     splits = _split_by_time(cleaned)
     model = _fit_model(splits[0], splits[3])
-    if not _check_release_gates(model, splits):
+    if not _check_release_gates(model, splits, wb_run):
         raise ReleaseBlockedError(
             "a quality gate is not met; no model saved, no bookings quoted"
         )
     logger.info("Release approved: every gate met")
     utils.save_model(model, _path("model"))
+    tracking.log_model(
+        wb_run, _path("model"), SETTINGS["wandb"]["model_name"], lineage or {}
+    )
     _quote_bookings(model, zone_table)
     for key in ("processed_data", "model", "predictions"):
         logger.info("Saved %s: %s", key, _path(key))
 
 
 def main() -> None:
-    """Entry point for python -m src.main: set up logging, then run the pipeline.
+    """Entry point for python -m src.main: load .env, set up logging and W&B, run the pipeline.
 
-    Inputs: none; reads config.yaml through SETTINGS.
+    Inputs: none; reads config.yaml through SETTINGS and secrets from .env (shell values win).
     Outputs: None; exits with code 1 after logging "Release blocked" (a gate not met) or
-    "Pipeline stopped" (TypeError, ValueError, OSError or KeyError).
+    "Pipeline stopped" (TypeError, ValueError, OSError or KeyError); the W&B run is closed
+    either way, as failed when the exit code is 1.
     Why: a failed gate or bad data stops the run with one logged error and an exit code that
-    dvc repro and CI can check.
+    dvc repro and CI can check, and W&B keeps a record of every run, blocked ones included.
     """
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
     log_settings = SETTINGS["logging"]
     configure_logging(log_settings["level"], log_settings["format"], _path("log_file"))
     logger.info("Using config %s", config.CONFIG_PATH)
+    lineage = {
+        "git_commit": tracking.git_commit(PROJECT_ROOT),
+        "raw_data_md5": tracking.dvc_md5(_path("raw_data")),
+    }
+    wb_run, exit_code = None, 1
     try:
-        run()
+        wb_run = tracking.start_run(SETTINGS, lineage)
+        run(wb_run, lineage)
+        exit_code = 0
     except ReleaseBlockedError as exc:
         logger.error("Release blocked: %s", exc)
         raise SystemExit(1) from exc
     except (TypeError, ValueError, OSError, KeyError) as exc:
         logger.exception("Pipeline stopped: %s", exc)
         raise SystemExit(1) from exc
+    finally:
+        tracking.finish_run(wb_run, exit_code)
 
 
 if __name__ == "__main__":
