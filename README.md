@@ -101,7 +101,13 @@ conda activate ridequote-eta
 
 ### Data
 
-`data/` is git-ignored. Place the files at the paths set in `config.yaml`:
+The data lives on [DagsHub](https://dagshub.com/samuelelizondor/ridequote-trip-time), versioned with DVC. Git keeps only the small `.dvc` pointer files; the CSVs themselves are git-ignored. Fetch the versions recorded in this commit:
+
+```bash
+dvc pull
+```
+
+This places the files at the paths set in `config.yaml`:
 
 - `data/raw/yellow_trips_2024_01.csv` (training trips)
 - `data/reference/taxi_zones.csv` (zone table)
@@ -111,8 +117,10 @@ conda activate ridequote-eta
 ### Run
 
 ```bash
-python -m src.main
+dvc repro
 ```
+
+`dvc repro` runs `python -m src.main` when the code, `config.yaml` or the data changed since `dvc.lock` was written, then updates `dvc.lock`; commit it with the change. `python -m src.main` still runs the pipeline directly.
 
 Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data stops the run with exit code 1; gates that are not met are reported and the run finishes.
 
@@ -127,6 +135,9 @@ flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
 
 ```text
 config.yaml        every setting: paths, cleaning rules, features, model, gates
+dvc.yaml           the pipeline as one DVC stage (paths read from config.yaml)
+dvc.lock           md5 of the data, code, settings and outputs of the last run
+data/**/*.dvc      DVC pointers to the CSVs on DagsHub
 src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
 src/logger.py      logging setup: terminal and log file, one format

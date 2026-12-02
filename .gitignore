@@ -27,14 +27,11 @@ htmlcov/
 .vscode/*
 !.vscode/settings.json
 
-# Data: never in Git by default (it may hold personal or confidential information)
-data/**
-!data/
-!data/raw/
-!data/processed/
-!data/inference/
-!data/**/.gitkeep
-!data/**/README.md
+# Data: never in Git (it may hold personal or confidential information)
+# The data files live on DagsHub; Git keeps only DVC's small .dvc pointer files (dvc pull fetches them)
+# Ignore data FILES, never data folders: DVC skips any folder .gitignore ignores, pointers included
+data/**/*.csv
+data/**/*.parquet
 
 # Generated outputs (recreated by: python -m src.main)
 models/**

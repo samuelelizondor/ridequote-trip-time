@@ -1,0 +1,4 @@
+# .dvcignore  [Files DVC skips when it fingerprints src/]
+# Python caches change on every run and would make dvc.lock look stale
+__pycache__/
+*.pyc

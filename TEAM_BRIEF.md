@@ -79,6 +79,8 @@ Decisions: final check: March 2024 scored once with the released model (`noteboo
 
 Decisions: clean_data fallback: a bare contract call reads rules and the zone table through `config.yaml`; `data/reference` stays git-ignored (`git ls-files data` check), so in a fresh clone the fallback stops with `FileNotFoundError` naming the path; the README says where to place the zone table
 
+Decisions: data versioning: the four CSVs are tracked with DVC and stored on DagsHub (remote `dagshub`, token only in `.dvc/config.local`); `.gitignore` ignores data files (`data/**/*.csv`), never data folders, because DVC skips ignored folders; `dvc.yaml` is one stage, `python -m src.main`, with paths read from `config.yaml`; commit `dvc.lock` after every `dvc repro`
+
 ## Team authorship and module ownership
 
 This project was developed collaboratively by the team. Each team member owned the implementation and testing of their assigned modules, integrated their work into the repository, ran the relevant tests, opened the corresponding pull request, and acted as the point of contact for their module. Every pull request was reviewed by another team member.
