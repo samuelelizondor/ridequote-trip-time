@@ -129,6 +129,24 @@ Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/prediction
 
 Every run is tracked in the W&B project `ridequote-trip-time`: the settings, the Git commit, the raw data's md5 (from its `.dvc` pointer), validation and test metrics, and each gate's result. Only a run that meets every gate registers the model, as a new version of `trip_time_model` (v0, v1, ...). A blocked run shows as failed, with its metrics but no model. Tests always run with W&B off.
 
+### Serve
+
+```bash
+uvicorn src.api:app --reload
+```
+
+Open http://127.0.0.1:8000/docs to try it. Quote the sample bookings from another terminal:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" --data @scripts/sample_request.json
+```
+
+- `POST /predict`: a list of bookings (`trip_id`, `tpep_pickup_datetime`, `passenger_count` or null, `PULocationID`, `DOLocationID`), up to 1,000 per request. Each booking gets a `predicted_duration_min`, in request order, with the `model_version` that answered.
+- `GET /health`: 200 with the model version and the code's Git commit; 503 when no model is loaded.
+- 422: a missing, extra or mistyped field (the Pydantic contract), or a value the data checks refuse, such as an unknown zone or an unreadable pickup time.
+- No ML logic in the API: each booking is cleaned, validated and scored with the same functions and model as `python -m src.main`, so a live quote equals the batch quote of the same booking (tested).
+- The API serves `models/model.joblib` by default. With `MODEL_SOURCE=wandb` in `.env`, it serves the W&B version that carries the alias `prod` instead (`WANDB_MODEL_ALIAS` changes the alias).
+
 ### Test
 
 ```bash
@@ -147,6 +165,10 @@ src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
 src/logger.py      logging setup: terminal and log file, one format
 src/tracking.py    W&B: run, metrics, gate results, model registry
+src/api.py         prediction API: GET /health, POST /predict (FastAPI)
+src/contract.py    booking inputs, checks and quote floor, shared by main.py and api.py
+src/registry.py    downloads the W&B model version with the alias prod
+scripts/sample_request.json  example /predict request
 src/load_data.py   reads the raw trips
 src/clean_data.py  cleaning rules and booking-time inputs
 src/validate.py    data checks: stops the run on bad data

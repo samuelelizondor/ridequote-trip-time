@@ -3,7 +3,7 @@
 Inputs: the fitted Pipeline (reloaded in main.py), cleaned and validated feature columns,
 include_proba (classification) and min_prediction (SETTINGS["cleaning"]["min_minutes"]).
 Outputs: a DataFrame with the input's index: prediction (+ probability when include_proba).
-Used by: main.py (batch) and, later, the API; main.py puts trip_id back next to each quote.
+Used by: main.py (batch) and api.py (live); both put trip_id back next to each quote.
 Why: no booking is dropped or reordered, so every quote stays traceable to its trip.
 """
 
@@ -13,6 +13,26 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 
 logger = logging.getLogger(__name__)
+
+
+def _check_inputs(
+    model, rows: pd.DataFrame, include_proba: bool, min_prediction: float | None
+) -> None:
+    """Refuse what cannot be scored: TypeError for the wrong objects, ValueError for bad options."""
+    if not isinstance(rows, pd.DataFrame):
+        raise TypeError(
+            f"run_inference needs a pandas DataFrame, got {type(rows).__name__}"
+        )
+    if not hasattr(model, "predict"):
+        raise TypeError(f"The model has no predict(): got {type(model).__name__}")
+    if rows.empty:
+        raise ValueError("No rows to score; check the inference data and cleaning")
+    if include_proba and not hasattr(model, "predict_proba"):
+        raise ValueError("include_proba=True needs a classifier with predict_proba")
+    if min_prediction is not None and hasattr(model, "predict_proba"):
+        raise ValueError(
+            "min_prediction applies to regression quotes only, not class labels"
+        )
 
 
 def run_inference(
@@ -26,18 +46,12 @@ def run_inference(
     Inputs: model, a fitted Pipeline; X_infer, the feature columns of the rows to quote;
     include_proba, add the positive-class probability (classifiers only); min_prediction,
     a floor for regression quotes (None keeps raw predictions).
-    Outputs: a new DataFrame indexed like X_infer; X_infer itself is never changed.
+    Outputs: a new DataFrame indexed like X_infer; X_infer itself is never changed;
+    TypeError when X_infer is not a DataFrame or model has no predict().
     Why: one serving function for batch and API, so every quote gets the same floor.
     """
+    _check_inputs(model, X_infer, include_proba, min_prediction)
     logger.info("Scoring %s rows", len(X_infer))
-    if X_infer.empty:
-        raise ValueError("No rows to score; check the inference data and cleaning")
-    if include_proba and not hasattr(model, "predict_proba"):
-        raise ValueError("include_proba=True needs a classifier with predict_proba")
-    if min_prediction is not None and hasattr(model, "predict_proba"):
-        raise ValueError(
-            "min_prediction applies to regression quotes only, not class labels"
-        )
     result = pd.DataFrame(index=X_infer.index)
     result["prediction"] = model.predict(X_infer)
     if min_prediction is not None:
