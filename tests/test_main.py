@@ -153,6 +153,41 @@ def test_integration_main_exits_1_when_zone_table_is_missing(
     assert not (tmp_path / pipeline.SETTINGS["paths"]["model"]).exists()
 
 
+def test_unit_validation_arguments_list_numeric_columns():
+    """Validation gets the numeric feature group plus both zone IDs, in training and inference."""
+    settings = pipeline.SETTINGS
+    zones = settings["cleaning"]["columns"]
+    expected = settings["features"]["numeric"] + [
+        zones["pickup_zone"],
+        zones["dropoff_zone"],
+    ]
+
+    for training in (True, False):
+        arguments = pipeline._validation_arguments(training)
+        assert arguments["numeric_columns"] == expected
+
+
+def test_integration_main_exits_1_when_validation_gets_no_table(
+    tmp_path, monkeypatch, caplog
+):
+    """A step that hands validation no table stops the run cleanly: logged error, exit 1."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        pipeline.clean_data, "clean_dataframe", lambda *args, **kwargs: None
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    assert stopped.value.code == 1
+    assert any(
+        record.levelname == "ERROR"
+        and "needs a pandas DataFrame" in record.getMessage()
+        for record in caplog.records
+    )
+
+
 def test_integration_entry_point_calls_main_and_exits_1_without_data(
     tmp_path, monkeypatch
 ):

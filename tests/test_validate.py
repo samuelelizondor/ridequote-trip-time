@@ -48,6 +48,12 @@ def _make_rules() -> dict:
         "allowed_columns": ["trip_id", "tpep_pickup_datetime", "duration_min"]
         + features,
         "zone_columns": ["PULocationID", "DOLocationID"],
+        "numeric_columns": [
+            "passenger_count",
+            "straight_km",
+            "PULocationID",
+            "DOLocationID",
+        ],
     }
 
 
@@ -87,6 +93,30 @@ def test_unit_each_broken_rule_raises():
         validate_dataframe(good.assign(duration_min=[500.0, 9.3, 40.0]), **rules)
 
 
+def test_unit_input_that_is_not_a_dataframe_raises_type_error():
+    """A list, a dict or None is a wiring bug, not bad data: TypeError naming what arrived."""
+    records = _make_clean_df().to_dict("records")
+
+    for not_a_table in (records, {"trip_id": "2024-01-0000001"}, None):
+        with pytest.raises(TypeError, match="needs a pandas DataFrame"):
+            validate_dataframe(not_a_table, **_make_rules())
+
+
+def test_unit_wrong_column_types_raise_value_error():
+    """Text where numbers belong (zone IDs, features, target) is bad data: ValueError per column."""
+    rules = _make_rules()
+    good = _make_clean_df()
+
+    with pytest.raises(ValueError, match=r"must be numeric.*PULocationID"):
+        validate_dataframe(good.assign(PULocationID=["79", "100", "264"]), **rules)
+    with pytest.raises(ValueError, match=r"must be numeric.*straight_km"):
+        validate_dataframe(good.assign(straight_km=["5.0", "1.0", None]), **rules)
+    with pytest.raises(ValueError, match=r"Numeric-type rule names.*not_a_column"):
+        validate_dataframe(good, **{**rules, "numeric_columns": ["not_a_column"]})
+    with pytest.raises(ValueError, match="duration_min must be numeric"):
+        validate_dataframe(good.assign(duration_min=["31.7", "9.3", "40.0"]), **rules)
+
+
 def test_unit_unset_rules_are_skipped():
     """Without allow-list, zone range or target range, valid data still passes (rules are optional)."""
     rules = {
@@ -94,6 +124,7 @@ def test_unit_unset_rules_are_skipped():
         "allowed_columns": None,
         "valid_zone_range": None,
         "target_range": None,
+        "numeric_columns": None,
     }
 
     assert validate_dataframe(_make_clean_df(), **rules) is True
@@ -115,6 +146,10 @@ def test_integration_clean_dataframe_output_passes_validation():
     columns = cleaning["columns"]
     zones = [columns["pickup_zone"], columns["dropoff_zone"]]
     features = list(cleaning["derived_columns"].values()) + ["passenger_count"] + zones
+    derived = cleaning["derived_columns"]
+    number_keys = ["hour", "weekday", "weekend", "pickup_airport", "dropoff_airport"]
+    number_keys += ["distance", "same_zone_flag"]
+    numbers = [derived[key] for key in number_keys] + ["passenger_count"] + zones
 
     assert validate_dataframe(
         cleaned,
@@ -126,4 +161,5 @@ def test_integration_clean_dataframe_output_passes_validation():
         allowed_columns=["trip_id", columns["pickup_datetime"], "duration_min"]
         + features,
         zone_columns=zones,
+        numeric_columns=numbers,
     )
