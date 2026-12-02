@@ -1,0 +1,5 @@
+outs:
+- md5: ff3fff74a3e486041c9ba44089ea847e
+  size: 20046
+  hash: md5
+  path: taxi_zones.csv

@@ -13,6 +13,9 @@ dependencies:
   - joblib
   - pyyaml  # reads config.yaml (yaml.safe_load)
 
+  # Data and pipeline versioning: data on DagsHub, dvc.yaml and dvc.lock in Git
+  - dvc=3.67.1
+
   # Development tools: check the code, not needed to run it
   - pytest
   - pytest-cov  # coverage report: pytest --cov=src

@@ -1,0 +1,5 @@
+outs:
+- md5: 1e8565fc66e4aca1a8379cbfcf37c742
+  size: 24155596
+  hash: md5
+  path: yellow_trips_2024_01.csv

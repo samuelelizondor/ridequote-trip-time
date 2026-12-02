@@ -1,0 +1,39 @@
+schema: '2.0'
+stages:
+  pipeline:
+    cmd: python -m src.main
+    deps:
+    - path: config.yaml
+      hash: md5
+      md5: a56494bc116c2c1924357ad97745112f
+      size: 3673
+    - path: data/inference/new_bookings_2024_02.csv
+      hash: md5
+      md5: d8da9ab3caf1e107c5f2cc77e9f0f024
+      size: 948947
+    - path: data/raw/yellow_trips_2024_01.csv
+      hash: md5
+      md5: 1e8565fc66e4aca1a8379cbfcf37c742
+      size: 24155596
+    - path: data/reference/taxi_zones.csv
+      hash: md5
+      md5: ff3fff74a3e486041c9ba44089ea847e
+      size: 20046
+    - path: src
+      hash: md5
+      md5: 788ad7ad16d845108321e8d581bfeae4.dir
+      size: 46463
+      nfiles: 12
+    outs:
+    - path: data/processed/clean.csv
+      hash: md5
+      md5: 645c643775663581c99c46d51ef907e2
+      size: 31773852
+    - path: models/model.joblib
+      hash: md5
+      md5: c88b14afc2af5572348390485384e7ec
+      size: 1881738
+    - path: reports/predictions.csv
+      hash: md5
+      md5: c5b14f8b59ade9fd7419c4bf8c16fffc
+      size: 964686
