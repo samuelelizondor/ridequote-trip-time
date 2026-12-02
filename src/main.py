@@ -102,6 +102,8 @@ def _validation_arguments(training: bool) -> dict:
         ),
         "allowed_columns": contract + feature_columns,
         "zone_columns": [zones["pickup_zone"], zones["dropoff_zone"]],
+        "numeric_columns": SETTINGS["features"]["numeric"]
+        + [zones["pickup_zone"], zones["dropoff_zone"]],
     }
 
 
@@ -310,7 +312,7 @@ def main() -> None:
     logger.info("Using config %s", config.CONFIG_PATH)
     try:
         run()
-    except (ValueError, OSError, KeyError) as exc:
+    except (TypeError, ValueError, OSError, KeyError) as exc:
         logger.exception("Pipeline stopped: %s", exc)
         raise SystemExit(1) from exc
 
