@@ -1,5 +1,8 @@
-# environment.yml: conda environment for the RideQuote trip-time pipeline, tests and notebook.
-# Rebuild with: conda env create -f environment.yml
+# environment.yml: conda environment for the RideQuote trip-time pipeline, API, tests and notebook.
+# The human-readable list. conda-lock.yml pins every package and is what Docker and CI install.
+# After ANY change here, regenerate the lock and commit both files together:
+#   conda-lock lock -f environment.yml -p linux-64 -p linux-aarch64 -p osx-arm64
+# Rebuild a laptop environment exactly: conda-lock install -n ridequote-trip-time conda-lock.yml
 name: ridequote-trip-time
 channels:
   - conda-forge
@@ -7,16 +10,18 @@ dependencies:
   - python=3.12
 
   # Pipeline: what src/ imports to run
-  - pandas
-  - numpy
-  - scikit-learn>=1.9  # KFold as TargetEncoder cv; the saved model loads only with a matching version
-  - joblib
+  # Exact versions: models/model.joblib loads only with the versions it was trained with
+  - pandas=3.1.1
+  - numpy=2.5.4
+  - scikit-learn=1.9.1  # KFold as TargetEncoder cv
+  - joblib=1.6.0
   - pyyaml  # reads config.yaml (yaml.safe_load)
   - python-dotenv  # loads .env (W&B key, entity, mode) in main.py
   - wandb  # experiment tracking and model registry (src/tracking.py, src/registry.py)
 
   # Serving: the prediction API (src/api.py)
-  - fastapi  # web framework; Pydantic (installed with it) checks every request
+  - fastapi  # web framework for the API
+  - pydantic>=2  # request and response models: api.py imports it directly
   - uvicorn  # the server that runs the API
 
   # Data and pipeline versioning: data on DagsHub, dvc.yaml and dvc.lock in Git
@@ -30,6 +35,7 @@ dependencies:
   - flake8  # style checker
   - radon  # cyclomatic complexity per function: radon cc src -s
   - pylint  # code quality rating, as the grader runs it: pylint src
+  - conda-lock  # writes conda-lock.yml from this file
 
   # Notebook only: exploration, never imported by src/
   - matplotlib  # charts
