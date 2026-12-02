@@ -129,6 +129,7 @@ flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
 config.yaml        every setting: paths, cleaning rules, features, model, gates
 src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
+src/logger.py      logging setup: terminal and log file, one format
 src/load_data.py   reads the raw trips
 src/clean_data.py  cleaning rules and booking-time inputs
 src/validate.py    data checks: stops the run on bad data
