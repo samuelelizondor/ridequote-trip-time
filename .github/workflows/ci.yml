@@ -80,17 +80,18 @@ jobs:
           path: ~/conda_pkgs_dir
           key: conda-${{ runner.os }}-${{ hashFiles('conda-lock.yml') }}
 
-      # Miniforge: conda-forge only (no Anaconda terms prompt), same version as the Dockerfile's builder
+      # Miniforge: conda-forge only (no Anaconda terms prompt), same version as the Dockerfile's builder.
+      # No use-only-tar-bz2: recent conda-forge packages (conda-lock 4.x) exist only as .conda files
       - name: Set up Miniforge
         uses: conda-incubator/setup-miniconda@v3
         with:
           miniforge-version: 25.9.1-0
           auto-activate-base: true
-          use-only-tar-bz2: true # needed for the package cache above
 
+      # conda-lock 4.1.0: the version conda-lock.yml itself pins
       - name: Install the exact environment from conda-lock.yml
         run: |
-          conda install -n base -c conda-forge conda-lock -y
+          conda install -n base -c conda-forge conda-lock=4.1.0 -y
           conda-lock install --name ridequote-trip-time conda-lock.yml
 
       # Pull requests from forks get no secrets: open pull requests from branches of this repository
