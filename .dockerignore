@@ -1,0 +1,25 @@
+# .dockerignore: an allow-list. Ignore everything, then let in only what the image needs.
+# Nothing else reaches the build: no data, tests, notebooks, logs, reports, workflows or .env.
+# A new file the API needs must be added here, or the build check in the Dockerfile fails.
+**
+
+# Environment and settings
+!conda-lock.yml
+!config.yaml
+
+# Serving code: api.py, the modules it imports, and features.py (the model's preprocessing)
+!src/__init__.py
+!src/api.py
+!src/clean_data.py
+!src/config.py
+!src/contract.py
+!src/features.py
+!src/infer.py
+!src/logger.py
+!src/registry.py
+!src/utils.py
+!src/validate.py
+
+# Model and reference data the API loads at startup (config.yaml paths.model and paths.zone_table)
+!models/model.joblib
+!data/reference/taxi_zones.csv

@@ -95,10 +95,13 @@ RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by 
 ### Install
 
 ```bash
-conda env create -f environment.yml
+conda install -n base -c conda-forge conda-lock
+conda-lock install -n ridequote-trip-time conda-lock.yml
 conda activate ridequote-trip-time
 cp .env.example .env
 ```
+
+`conda-lock.yml` pins every package for Linux (Docker, CI, Render) and Apple Silicon Macs, so the laptop runs what the image runs. `environment.yml` is the readable list it is generated from; after changing it, regenerate the lock and commit both: `conda-lock lock -f environment.yml -p linux-64 -p linux-aarch64 -p osx-arm64`.
 
 Fill in `.env` with your W&B API key ([wandb.ai/authorize](https://wandb.ai/authorize)) and W&B username. `.env` is git-ignored. To run without W&B, set `WANDB_MODE=disabled` there instead.
 
@@ -147,6 +150,23 @@ curl -s -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json
 - No ML logic in the API: each booking is cleaned, validated and scored with the same functions and model as `python -m src.main`, so a live quote equals the batch quote of the same booking (tested).
 - The API serves `models/model.joblib` by default. With `MODEL_SOURCE=wandb` in `.env`, it serves the W&B version that carries the alias `prod` instead (`WANDB_MODEL_ALIAS` changes the alias).
 
+### Run in Docker
+
+The image holds the API, `config.yaml`, the zone table and one model, nothing else. Build it after `dvc pull` and `dvc repro` (it copies `models/model.joblib`):
+
+```bash
+docker build -t ridequote-api .
+docker run --rm -p 8000:8000 ridequote-api
+```
+
+Then call it with the same `curl` as above, or open http://127.0.0.1:8000/docs.
+
+- Packages come from `conda-lock.yml`, pruned to what serving imports (Python, pandas, NumPy, scikit-learn, joblib, PyYAML, python-dotenv, W&B, FastAPI, Pydantic, Uvicorn); pytest, DVC and the notebook tools stay out.
+- `.dockerignore` is an allow-list: only the files the API reads reach the build. No data, tests, notebooks, logs, workflows or `.env`.
+- The build fails if the API cannot import or the model cannot load in the image.
+- Runs as a regular user. Docker marks the container healthy only while `/health` answers 200 (`docker ps`).
+- Listens on `PORT` (8000 unless set; Render sets it). Release builds add `--build-arg MODEL_VERSION=trip_time_model:vN --build-arg GIT_COMMIT=<sha>`, which `/health` reports.
+
 ### Test
 
 ```bash
@@ -160,6 +180,10 @@ flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
 config.yaml        every setting: paths, cleaning rules, features, model, gates
 dvc.yaml           the pipeline as one DVC stage (paths read from config.yaml)
 dvc.lock           md5 of the data, code, settings and outputs of the last run
+environment.yml    packages, readable list (conda-lock.yml is generated from it)
+conda-lock.yml     exact packages per platform: laptop, Docker, CI
+Dockerfile         the API image: locked packages, serving code, one model
+.dockerignore      allow-list of the files the image may contain
 data/**/*.dvc      DVC pointers to the CSVs on DagsHub
 src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
@@ -177,7 +201,7 @@ src/train.py       fits recipe and model (the only fit)
 src/evaluate.py    metrics for the quality gates
 src/infer.py       quotes new bookings
 src/utils.py       CSV and model read/write helpers
-tests/             one test file per module, plus the pipeline test; conftest.py turns W&B off
+tests/             one test file per module, the pipeline test and the image rules (test_docker.py); conftest.py turns W&B off
 .env.example       names of the W&B secrets and switches (copy to .env)
 notebooks/         final_check_2024_03.ipynb (March, scored once)
 TEAM_BRIEF.md      team decisions and contracts
