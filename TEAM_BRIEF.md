@@ -19,7 +19,7 @@ Excluded columns: `tpep_dropoff_datetime`, `trip_distance`, `fare_amount`, `extr
 
 Model: `HistGradientBoostingRegressor` via `model_params` `{"model_type": "hist_gradient_boosting", "loss": "quantile", "quantile": 0.58, "max_iter": 300, "learning_rate": 0.1}` (passes every gate, highest `on_time_share` on validation)
 
-Metric: keys `mae`, `rmse`, `r2`, `bias`, `on_time_share`, `big_miss_share`; bias = mean(prediction - actual) in min, negative = quotes too short; `on_time_share` = share with |error| <= 3 min; `big_miss_share` = share with |error| > 10 min; shares are fractions (0.577 = 57.7%); 3 and 10 in `config.yaml` business; gates on validation: `mae <= 4.10`, `on_time_share >= 0.577`, `big_miss_share <= 0.090`, bias between `-1.0` and `2.0` (README, Goal); test gate: test `mae <= 1.05 x validation mae`, reported only, never used to choose
+Metric: keys `mae`, `rmse`, `r2`, `bias`, `on_time_share`, `big_miss_share`; bias = mean(prediction - actual) in min, negative = quotes too short; `on_time_share` = share with |error| <= 3 min; `big_miss_share` = share with |error| > 10 min; shares are fractions (0.577 = 57.7%); 3 and 10 in `config.yaml` business; gates on validation: `mae <= 4.10`, `on_time_share >= 0.577`, `big_miss_share <= 0.090`, bias between `-1.0` and `2.0` (README, Goal); test gate: test `mae <= 1.05 x validation mae`, blocks the release like the validation gates, never used to choose
 
 Split: time-ordered (sort by `tpep_pickup_datetime`, `shuffle=False`); test 0.15 and validation 0.15, both of the full dataset; random_state 42
 
@@ -69,9 +69,9 @@ Decisions: evaluate: error = prediction - actual (negative bias = quotes too sho
 
 Decisions: infer: `min_prediction=None` extra parameter, a floor for regression quotes; `main.py` passes the cleaning `min_minutes` only when `problem_type` is regression, and `run_inference` raises if a floor is used with a classifier; `main.py` renames prediction to `predicted_duration_min` and rounds for the report; `include_proba` with a model lacking `predict_proba` raises
 
-Decisions: main: settings from `config.yaml`, paths resolved from `PROJECT_ROOT` at run time; recipe section holds `target_encoder_folds`; gates reported as met / NOT met, "not for release" when any fails, run continues (exit 0); bad data or config: logged, exit 1; test audit reported only; real run reproduces README numbers
+Decisions: main: settings from `config.yaml`, paths resolved from `PROJECT_ROOT` at run time; recipe section holds `target_encoder_folds`; every gate logged as met / NOT met; any validation gate or the test gate not met raises `ReleaseBlockedError` before `save_model`: "Release blocked" logged, exit 1, no model and no quotes saved (processed data kept); bad data or config: logged, exit 1; real run reproduces README numbers
 
-Decisions: logging: `logging.getLogger(__name__)` in every module, no print; `configure_logging()` in `src/logger.py`, called once by `main.py` (terminal + `logs/pipeline.log`, one format, level and path from `config.yaml`, replaces only its own handlers; the API will call it with the terminal only); lazy `%s` arguments, no f-strings in logger calls; WARNING for dropped training rows, gates not met and a failed test audit; `main()` logs the exception and exits 1; `logs/` git-ignored
+Decisions: logging: `logging.getLogger(__name__)` in every module, no print; `configure_logging()` in `src/logger.py`, called once by `main.py` (terminal + `logs/pipeline.log`, one format, level and path from `config.yaml`, replaces only its own handlers; the API will call it with the terminal only); lazy `%s` arguments, no f-strings in logger calls; WARNING for dropped training rows and each gate not met, ERROR for "Release blocked"; `main()` logs the exception and exits 1; `logs/` git-ignored
 
 Decisions: config: every setting in `config.yaml`, read by `src/config.py` (`load_config`, `yaml.safe_load`; fails fast naming the file and missing sections); `CONFIG_PATH` in `src/config.py`; YAML values starting with `>=`, `<=` or `%` are quoted; README values checked against `config.yaml`
 

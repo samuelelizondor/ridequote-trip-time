@@ -108,12 +108,34 @@ def test_unit_quality_gates_report_met_not_met_and_not_set():
         check_quality_gates(metrics, unknown_comparison)
 
 
+def _loosen_gates(monkeypatch, max_test_to_val_mae: float = 1e9) -> None:
+    """Tiny data cannot meet the real gates: swap in gates it passes, keep the real gate logic."""
+    loose = [{"metric_key": "mae", "comparison": "<=", "threshold": 1e9}]
+    monkeypatch.setitem(pipeline.SETTINGS, "quality_gates", loose)
+    monkeypatch.setitem(
+        pipeline.SETTINGS, "test_gate", {"max_test_to_val_mae": max_test_to_val_mae}
+    )
+
+
+def _assert_release_blocked(stopped, caplog, paths: dict) -> None:
+    """Exit 1, one 'Release blocked' error, processed data kept, no model and no quotes saved."""
+    assert stopped.value.code == 1
+    assert any(
+        record.levelname == "ERROR" and "Release blocked" in record.getMessage()
+        for record in caplog.records
+    )
+    assert paths["processed_data"].is_file()
+    assert not paths["model"].exists()
+    assert not paths["predictions"].exists()
+
+
 def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch, caplog):
-    """main() writes processed data, model and predictions; one quote per booking, ID first."""
+    """Gates met: main() writes processed data, model and predictions; one quote per booking."""
     from src.utils import load_model
 
     bookings = _write_inputs(tmp_path)
     monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    _loosen_gates(monkeypatch)
 
     pipeline.main()
 
@@ -131,7 +153,39 @@ def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch, ca
     assert hasattr(load_model(paths["model"]), "predict")
     log_text = paths["log_file"].read_text(encoding="utf-8")
     assert " | INFO | src.utils | Loading CSV: " in log_text
-    assert "not for release" in caplog.text
+    assert "Release approved" in caplog.text
+
+
+def test_integration_main_blocks_release_when_a_validation_gate_fails(
+    tmp_path, monkeypatch, caplog
+):
+    """Real gates on tiny data are not met: exit 1 before save_model, so no model and no quotes."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    paths = {key: tmp_path / value for key, value in pipeline.SETTINGS["paths"].items()}
+    _assert_release_blocked(stopped, caplog, paths)
+    assert "Validation gates: NOT met" in caplog.text
+
+
+def test_integration_main_blocks_release_when_the_test_gate_fails(
+    tmp_path, monkeypatch, caplog
+):
+    """Validation gates met but test mae above the limit: the test gate alone blocks the release."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    _loosen_gates(monkeypatch, max_test_to_val_mae=0.0)
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    paths = {key: tmp_path / value for key, value in pipeline.SETTINGS["paths"].items()}
+    _assert_release_blocked(stopped, caplog, paths)
+    assert "Validation gates: all met" in caplog.text
+    assert "Test gate: NOT met" in caplog.text
 
 
 def test_integration_main_exits_1_when_zone_table_is_missing(

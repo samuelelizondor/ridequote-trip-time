@@ -2,8 +2,8 @@
 
 Inputs: config.yaml (read through src/config.py); raw trips, zone table, bookings.
 Outputs: data/processed/clean.csv, models/model.joblib, reports/predictions.csv.
-Flow: load, clean, validate, split by time, train, evaluate and gate on validation, test audit,
-save the model, then clean, validate and quote the new bookings.
+Flow: load, clean, validate, split by time, train, check the validation gates and the test gate;
+only if every gate is met: save the model, then clean, validate and quote the new bookings.
 Why: one entry point; main.py only calls other modules and owns the order and the split.
 """
 
@@ -46,6 +46,10 @@ CONFIG_SECTIONS = (
 )
 # Every setting lives in config.yaml; the paths inside it are resolved at run time.
 SETTINGS = config.load_config(config.CONFIG_PATH, required_sections=CONFIG_SECTIONS)
+
+
+class ReleaseBlockedError(Exception):
+    """A quality gate or the test gate is not met: the run stops before the model is saved."""
 
 
 def _path(key: str) -> Path:
@@ -223,8 +227,8 @@ def _fit_model(x_train: pd.DataFrame, y_train: pd.Series):
     )
 
 
-def _report_gates(model, splits: tuple) -> None:
-    """Gates on validation (met / NOT met, never hidden), then the test audit, reported only."""
+def _check_release_gates(model, splits: tuple) -> bool:
+    """Log every gate, validation then test (met / NOT met, never hidden); True if all met."""
     _, x_val, x_test, _, y_val, y_test = splits
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
     val_metrics = evaluate.evaluate_model(model, x_val, y_val, problem_type, **business)
@@ -236,15 +240,16 @@ def _report_gates(model, splits: tuple) -> None:
     logger.log(
         logging.INFO if all_met else logging.WARNING,
         "Validation gates: %s",
-        "all met" if all_met else "NOT met: not for release",
+        "all met" if all_met else "NOT met",
     )
-    _report_test_audit(model, x_test, y_test, val_metrics["mae"])
+    test_met = _check_test_gate(model, x_test, y_test, val_metrics["mae"])
+    return all_met and test_met
 
 
-def _report_test_audit(
+def _check_test_gate(
     model, x_test: pd.DataFrame, y_test: pd.Series, val_mae: float
-) -> None:
-    """Test audit, reported only: test mae must stay within the agreed ratio of validation mae."""
+) -> bool:
+    """Test gate: test mae must stay within the agreed ratio of validation mae; True if met."""
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
     test_metrics = evaluate.evaluate_model(
         model, x_test, y_test, problem_type, **business
@@ -254,11 +259,12 @@ def _report_test_audit(
     met = ratio <= limit
     logger.log(
         logging.INFO if met else logging.WARNING,
-        "Test audit (reported only): test/validation mae %.2f, limit %s: %s",
+        "Test gate: %s (test/validation mae %.2f, limit %s)",
+        "met" if met else "NOT met",
         ratio,
         limit,
-        "met" if met else "NOT met",
     )
+    return met
 
 
 def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
@@ -284,15 +290,20 @@ def run() -> None:
     """Run every pipeline step in order, from raw trips to quoted bookings.
 
     Inputs: none; paths and settings come from SETTINGS (config.yaml).
-    Outputs: None; saves the processed data, the model and the predictions to SETTINGS["paths"].
-    Why: one place owns the order; main.py only calls other modules and never fits a model.
+    Outputs: None; saves the processed data, the model and the predictions to SETTINGS["paths"];
+    raises ReleaseBlockedError, before the model is saved, if any gate is not met.
+    Why: one place owns the order, and a model that fails a gate never reaches models/ or a quote.
     """
     logger.info("RideQuote pipeline: start")
     zone_table = utils.load_csv(_path("zone_table"))
     cleaned = _prepare_training_data(zone_table)
     splits = _split_by_time(cleaned)
     model = _fit_model(splits[0], splits[3])
-    _report_gates(model, splits)
+    if not _check_release_gates(model, splits):
+        raise ReleaseBlockedError(
+            "a quality gate is not met; no model saved, no bookings quoted"
+        )
+    logger.info("Release approved: every gate met")
     utils.save_model(model, _path("model"))
     _quote_bookings(model, zone_table)
     for key in ("processed_data", "model", "predictions"):
@@ -303,15 +314,19 @@ def main() -> None:
     """Entry point for python -m src.main: set up logging, then run the pipeline.
 
     Inputs: none; reads config.yaml through SETTINGS.
-    Outputs: None; on a TypeError, ValueError, OSError or KeyError it logs "Pipeline stopped"
-    and exits with code 1.
-    Why: bad data or config stops the run with one logged error and an exit code scripts can check.
+    Outputs: None; exits with code 1 after logging "Release blocked" (a gate not met) or
+    "Pipeline stopped" (TypeError, ValueError, OSError or KeyError).
+    Why: a failed gate or bad data stops the run with one logged error and an exit code that
+    dvc repro and CI can check.
     """
     log_settings = SETTINGS["logging"]
     configure_logging(log_settings["level"], log_settings["format"], _path("log_file"))
     logger.info("Using config %s", config.CONFIG_PATH)
     try:
         run()
+    except ReleaseBlockedError as exc:
+        logger.error("Release blocked: %s", exc)
+        raise SystemExit(1) from exc
     except (TypeError, ValueError, OSError, KeyError) as exc:
         logger.exception("Pipeline stopped: %s", exc)
         raise SystemExit(1) from exc
