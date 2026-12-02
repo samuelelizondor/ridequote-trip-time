@@ -122,7 +122,7 @@ dvc repro
 
 `dvc repro` runs `python -m src.main` when the code, `config.yaml` or the data changed since `dvc.lock` was written, then updates `dvc.lock`; commit it with the change. `python -m src.main` still runs the pipeline directly.
 
-Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data stops the run with exit code 1; gates that are not met are reported and the run finishes.
+Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data, or any gate not met (the four validation gates or the test gate), stops the run with exit code 1. A blocked run logs "Release blocked" and saves no model and no quotes. `dvc repro` deletes the old outputs before it runs, so a blocked run leaves no model behind, and `dvc.lock` is not updated.
 
 ### Test
 
