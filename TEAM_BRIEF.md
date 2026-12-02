@@ -67,7 +67,7 @@ Decisions: train: 4 estimators (regression: ridge, hist_gradient_boosting; class
 
 Decisions: evaluate: error = prediction - actual (negative bias = quotes too short); `on_time_share` uses |error| <= `on_time_minutes`, `big_miss_share` uses |error| > `big_miss_minutes`; classification returns only threshold-free `roc_auc` and `pr_auc`; every value a plain float; contract signature kept (`X_eval`, 6 parameters): pylint C0103/R0913/R0917 accepted
 
-Decisions: infer: `min_prediction=None` extra parameter, a floor for regression quotes; `main.py` passes the cleaning `min_minutes` only when `problem_type` is regression, and `run_inference` raises if a floor is used with a classifier; `main.py` renames prediction to `eta_minutes` and rounds for the report; `include_proba` with a model lacking `predict_proba` raises
+Decisions: infer: `min_prediction=None` extra parameter, a floor for regression quotes; `main.py` passes the cleaning `min_minutes` only when `problem_type` is regression, and `run_inference` raises if a floor is used with a classifier; `main.py` renames prediction to `predicted_duration_min` and rounds for the report; `include_proba` with a model lacking `predict_proba` raises
 
 Decisions: main: settings from `config.yaml`, paths resolved from `PROJECT_ROOT` at run time; recipe section holds `target_encoder_folds`; gates reported as met / NOT met, "not for release" when any fails, run continues (exit 0); bad data or config: logged, exit 1; test audit reported only; real run reproduces README numbers
 

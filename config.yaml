@@ -130,7 +130,7 @@ test_gate:
   max_test_to_val_mae: 1.05
 
 output:
-  prediction_column: eta_minutes
+  prediction_column: predicted_duration_min
   decimals: 1
   context_columns: [tpep_pickup_datetime, PULocationID, DOLocationID]
 
