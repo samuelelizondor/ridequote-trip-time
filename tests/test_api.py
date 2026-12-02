@@ -56,6 +56,19 @@ def start_api(monkeypatch):
 
 
 @pytest.fixture
+def sent_batches(monkeypatch):
+    """Record each prediction-log batch the API hands to tracking, instead of sending it to W&B."""
+    batches = []
+
+    def record(settings, rows, serving):
+        batches.append((rows, serving))
+        return True
+
+    monkeypatch.setattr(api.tracking, "log_prediction_batch", record)
+    return batches
+
+
+@pytest.fixture
 def client(served, start_api):
     """An API serving the model the tiny pipeline run saved."""
     with start_api(served[0]) as test_client:
@@ -258,3 +271,60 @@ def test_integration_every_answer_carries_a_correlation_id(client):
 
     assert first.status_code == 200 and "/docs" in first.json()["message"]
     assert first.headers["X-Correlation-ID"] != second.headers["X-Correlation-ID"]
+
+
+def test_integration_predictions_are_logged_in_batches(
+    served, start_api, sent_batches, monkeypatch
+):
+    """Rows wait in memory until api.log_batch_size is reached; then the whole buffer goes."""
+    monkeypatch.setitem(api.SETTINGS["api"], "log_batch_size", 3)
+    monkeypatch.setenv("MODEL_VERSION", "trip_time_model:v0")
+    monkeypatch.setenv("GIT_COMMIT", "release-commit")
+    first = [{**VALID_BOOKING, "trip_id": f"t{i}"} for i in range(2)]
+    second = [
+        {**VALID_BOOKING, "trip_id": f"t{i}", "passenger_count": None} for i in (2, 3)
+    ]
+
+    with start_api(served[0]) as client:
+        answer = client.post("/predict", json={"bookings": first})
+        waiting = len(sent_batches)
+        client.post("/predict", json={"bookings": second})
+        sent_while_serving = len(sent_batches)
+
+    assert waiting == 0
+    assert sent_while_serving == len(sent_batches) == 1
+    rows, serving = sent_batches[0]
+    assert [row["trip_id"] for row in rows] == ["t0", "t1", "t2", "t3"]
+    assert serving == {
+        "model_version": "trip_time_model:v0",
+        "git_commit": "release-commit",
+    }
+    first_row, quote = rows[0], answer.json()["predictions"][0]
+    assert first_row["predicted_duration_min"] == quote["predicted_duration_min"]
+    assert first_row["correlation_id"] == answer.headers["X-Correlation-ID"]
+    assert first_row["model_version"] == "trip_time_model:v0"
+    assert {key: first_row[key] for key in VALID_BOOKING} == first[0]
+    assert rows[2]["passenger_count"] is None
+    assert first_row["latency_ms"] >= 0 and first_row["logged_at"].endswith("+00:00")
+
+
+def test_integration_shutdown_sends_the_waiting_logs(served, start_api, sent_batches):
+    """Fewer rows than the batch size are not lost: stopping the API sends them."""
+    with start_api(served[0]) as client:
+        client.post("/predict", json={"bookings": [VALID_BOOKING]})
+        waiting = len(sent_batches)
+
+    assert waiting == 0
+    assert len(sent_batches) == 1 and len(sent_batches[0][0]) == 1
+
+
+def test_integration_refused_bookings_are_not_logged(served, start_api, sent_batches):
+    """A 422 answer quotes nothing, so it logs nothing, not even at shutdown."""
+    unknown_zone = {**VALID_BOOKING, "PULocationID": 999}
+    with start_api(served[0]) as client:
+        client.post("/predict", json={"bookings": [unknown_zone]})
+        client.post(
+            "/predict", json={"bookings": [{**VALID_BOOKING, "fare_amount": 9.5}]}
+        )
+
+    assert sent_batches == []

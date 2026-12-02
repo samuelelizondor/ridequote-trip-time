@@ -4,19 +4,37 @@ Inputs: the wandb section of config.yaml (names only); WANDB_API_KEY, WANDB_ENTI
 from the environment (.env locally, never config.yaml or Git).
 Outputs: one W&B run per pipeline run, with the settings, the Git commit, the raw-data md5,
 metrics and gate results; the model file as a versioned artifact, only after every gate is met.
-Why: main.py stays a recipe; every helper does nothing when run is None, so tests and CI run
-the pipeline with W&B switched off, and a model version always traces back to its code and data.
+For the API: batches of live predictions, each as a table in a run of its own.
+Why: main.py and api.py stay free of wandb calls; every helper does nothing when tracking is off,
+so tests and CI run with W&B switched off, and a model version always traces back to its code
+and data.
 """
 
 import logging
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import wandb
 import yaml
 
 logger = logging.getLogger(__name__)
+
+
+def _tracking_off(wandb_settings: dict) -> bool:
+    """True when wandb.enabled is false in config.yaml or WANDB_MODE is "disabled"."""
+    return not wandb_settings["enabled"] or _mode() == "disabled"
+
+
+def _key_missing() -> bool:
+    """True when W&B would upload (online, the default) but WANDB_API_KEY is not set."""
+    return _mode() != "offline" and not os.getenv("WANDB_API_KEY")
+
+
+def _mode() -> str:
+    """WANDB_MODE from the environment: online (default), offline or disabled."""
+    return os.getenv("WANDB_MODE", "online").lower()
 
 
 def git_commit(repo_root: Path) -> str:
@@ -74,11 +92,10 @@ def start_run(settings: dict, lineage: dict[str, str]):
     Why: one switch turns tracking off for tests and CI; a missing key fails fast and clearly.
     """
     wandb_settings = settings["wandb"]
-    mode = os.getenv("WANDB_MODE", "online").lower()
-    if not wandb_settings["enabled"] or mode == "disabled":
+    if _tracking_off(wandb_settings):
         logger.info("W&B tracking off (wandb.enabled false or WANDB_MODE=disabled)")
         return None
-    if mode != "offline" and not os.getenv("WANDB_API_KEY"):
+    if _key_missing():
         raise ValueError(
             "WANDB_API_KEY is not set: add it to .env (see .env.example), "
             "or set WANDB_MODE=disabled to run without W&B"
@@ -133,3 +150,54 @@ def finish_run(run, exit_code: int) -> None:
     if run is None:
         return
     run.finish(exit_code=exit_code)
+
+
+def _ready_to_send(wandb_settings: dict, row_count: int) -> bool:
+    """True when there are rows and tracking is on with a key; warns if only the key is missing."""
+    if not row_count or _tracking_off(wandb_settings):
+        return False
+    if _key_missing():
+        logger.warning(
+            "Prediction logs not sent: WANDB_API_KEY is not set (%s rows dropped)",
+            row_count,
+        )
+        return False
+    return True
+
+
+def log_prediction_batch(
+    settings: dict, rows: list[dict], serving: dict[str, str]
+) -> bool:
+    """Send one batch of the API's predictions to W&B, as one table in a run of its own.
+
+    Inputs: settings, the whole config (wandb: enabled, project, prediction_job_type,
+    prediction_table); rows, one dict per quoted booking, all with the same keys; serving, the
+    model version and Git commit the API runs, stored as the run's config.
+    Outputs: True when the batch reached W&B; False when tracking is off, rows is empty, the key
+    is missing or the upload failed. Failures are logged, never raised.
+    Why: monitoring must never break serving; one run per batch, with its own job type, keeps
+    live predictions apart from training runs and filterable by model version.
+    """
+    wandb_settings = settings["wandb"]
+    if not _ready_to_send(wandb_settings, len(rows)):
+        return False
+    columns = list(rows[0])
+    try:
+        run = wandb.init(
+            entity=os.getenv("WANDB_ENTITY") or None,
+            project=wandb_settings["project"],
+            job_type=wandb_settings["prediction_job_type"],
+            config=serving,
+            reinit="create_new",  # several batches may upload at the same time
+            dir=tempfile.gettempdir(),  # run files stay out of the repo and the image's /app
+        )
+        table = wandb.Table(
+            columns=columns, data=[[row[name] for name in columns] for row in rows]
+        )
+        run.log({wandb_settings["prediction_table"]: table})
+        finish_run(run, exit_code=0)
+    except (wandb.errors.Error, OSError, ValueError) as exc:
+        logger.error("Prediction logs not sent to W&B (%s rows): %s", len(rows), exc)
+        return False
+    logger.info("Sent %s prediction logs to W&B", len(rows))
+    return True

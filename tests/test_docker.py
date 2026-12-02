@@ -32,7 +32,6 @@ DEVELOPMENT_PATHS = (
     "data/final_check",
     "src/main.py",
     "src/train.py",
-    "src/tracking.py",
 )
 
 
@@ -137,7 +136,8 @@ def test_integration_dockerignore_paths_exist_or_come_from_config():
 
 
 def test_unit_dockerfile_follows_the_image_rules():
-    """Installs the lock, runs as a regular user, checks /health, serves on Render's PORT."""
+    """Installs the lock, runs as a regular user, checks /health, serves on Render's PORT, trusts
+    HTTPS servers."""
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     users = re.findall(r"^USER\s+(\S+)", dockerfile, flags=re.MULTILINE)
 
@@ -148,6 +148,8 @@ def test_unit_dockerfile_follows_the_image_rules():
     )
     assert "uvicorn src.api:app" in dockerfile and "${PORT:-8000}" in dockerfile
     assert "ARG MODEL_VERSION" in dockerfile and "ARG GIT_COMMIT" in dockerfile
+    # Slim Debian has no system CA certificates: W&B uploads need the env's bundle
+    assert "SSL_CERT_FILE=/opt/env/ssl/cacert.pem" in dockerfile
 
 
 def test_unit_lock_matches_environment_yml(lock):

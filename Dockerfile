@@ -44,7 +44,10 @@ FROM debian:12.12-slim
 
 ARG MODEL_VERSION=local
 ARG GIT_COMMIT=local
+# SSL_CERT_FILE: slim Debian has no system certificates; W&B's uploader (wandb-core) needs the
+# env's CA bundle to trust its server over HTTPS (prediction logs, MODEL_SOURCE=wandb)
 ENV PATH=/opt/env/bin:$PATH \
+    SSL_CERT_FILE=/opt/env/ssl/cacert.pem \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MODEL_SOURCE=local \

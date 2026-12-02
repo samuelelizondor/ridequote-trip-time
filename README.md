@@ -149,6 +149,8 @@ curl -s -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json
 - 422: a missing, extra or mistyped field (the Pydantic contract), or a value the data checks refuse, such as an unknown zone or an unreadable pickup time.
 - No ML logic in the API: each booking is cleaned, validated and scored with the same functions and model as `python -m src.main`, so a live quote equals the batch quote of the same booking (tested).
 - The API serves `models/model.joblib` by default. With `MODEL_SOURCE=wandb` in `.env`, it serves the W&B version that carries the alias `prod` instead (`WANDB_MODEL_ALIAS` changes the alias).
+- Prediction logs: every quote is kept in memory with its booking, model version, correlation ID, time and latency. Once 20 are waiting (`api.log_batch_size` in `config.yaml`), they all go to W&B after the response, as the table `prediction_logs` in a run of job type `prediction-logs` (filter the project's runs by job type to see them). Stopping the API sends whatever is still waiting. Refused requests (422) log nothing.
+- Logging never blocks or breaks a quote: without `WANDB_API_KEY`, or with W&B unreachable, the batch is dropped with a warning in the log. With `WANDB_MODE=disabled`, nothing is sent. A crash loses the rows still waiting: this is monitoring, not an audit record.
 
 ### Run in Docker
 
@@ -166,6 +168,7 @@ Then call it with the same `curl` as above, or open http://127.0.0.1:8000/docs.
 - The build fails if the API cannot import or the model cannot load in the image.
 - Runs as a regular user. Docker marks the container healthy only while `/health` answers 200 (`docker ps`).
 - Listens on `PORT` (8000 unless set; Render sets it). Release builds add `--build-arg MODEL_VERSION=trip_time_model:vN --build-arg GIT_COMMIT=<sha>`, which `/health` reports.
+- No secrets are baked in: to send prediction logs to W&B, pass your key at run time with `docker run --rm --env-file .env -p 8000:8000 ridequote-api`. Without it, the API still quotes and logs a warning per batch.
 
 ### Test
 
@@ -188,7 +191,7 @@ data/**/*.dvc      DVC pointers to the CSVs on DagsHub
 src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
 src/logger.py      logging setup: terminal and log file, one format
-src/tracking.py    W&B: run, metrics, gate results, model registry
+src/tracking.py    W&B: run, metrics, gate results, model registry, API prediction logs
 src/api.py         prediction API: GET /health, POST /predict (FastAPI)
 src/contract.py    booking inputs, checks and quote floor, shared by main.py and api.py
 src/registry.py    downloads the W&B model version with the alias prod

@@ -17,6 +17,7 @@
 !src/infer.py
 !src/logger.py
 !src/registry.py
+!src/tracking.py
 !src/utils.py
 !src/validate.py
 

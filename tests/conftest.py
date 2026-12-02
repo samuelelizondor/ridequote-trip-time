@@ -29,6 +29,13 @@ class FakeArtifact:
         self.files.append(path)
 
 
+class FakeTable:
+    """Stands in for wandb.Table: keeps the column names and the rows."""
+
+    def __init__(self, columns, data):  # same keywords as wandb.Table
+        self.columns, self.data = columns, data
+
+
 class FakeRun:
     """Stands in for a W&B run: records what is logged, the artifacts and the exit code."""
 
@@ -49,8 +56,10 @@ class FakeRun:
 
 @pytest.fixture
 def fake_wandb(monkeypatch):
-    """Online W&B with a placeholder key, but wandb.init and wandb.Artifact are recording fakes."""
+    """Online W&B with a placeholder key; wandb.init, Artifact and Table are recording fakes."""
     # Imported here, not at the top, so the other tests still run if tracking fails to import
+    import wandb
+
     from src import tracking
 
     run = FakeRun()
@@ -59,9 +68,10 @@ def fake_wandb(monkeypatch):
         run.init_kwargs = kwargs
         return run
 
-    monkeypatch.setattr(
-        tracking, "wandb", SimpleNamespace(init=init, Artifact=FakeArtifact)
+    fake = SimpleNamespace(
+        init=init, Artifact=FakeArtifact, Table=FakeTable, errors=wandb.errors
     )
+    monkeypatch.setattr(tracking, "wandb", fake)
     monkeypatch.setenv("WANDB_MODE", "online")
     monkeypatch.setenv("WANDB_API_KEY", "placeholder")
     return run

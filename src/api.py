@@ -4,7 +4,8 @@ Inputs: POST /predict with a list of bookings (booking-time fields only); config
 table; the model from models/model.joblib (MODEL_SOURCE=local, the default and the release image)
 or from W&B by alias (MODEL_SOURCE=wandb, WANDB_MODEL_ALIAS, default prod).
 Outputs: one predicted_duration_min per booking, in request order, with the model version;
-GET /health says whether a model is loaded, which version, and the code's Git commit.
+GET /health says whether a model is loaded, which version, and the code's Git commit; every
+quote is kept in memory and sent to W&B in batches of api.log_batch_size (src/tracking.py).
 Why: no ML logic here. Every booking takes the batch path (clean_dataframe, validate_dataframe,
 run_inference) with the model main.py trained, so live and batch quotes cannot drift apart.
 Run: uvicorn src.api:app --reload, then open http://127.0.0.1:8000/docs (the only UI).
@@ -13,17 +14,19 @@ Run: uvicorn src.api:app --reload, then open http://127.0.0.1:8000/docs (the onl
 import logging
 import os
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from src import config, contract, registry, utils
+from src import config, contract, registry, tracking, utils
 from src.clean_data import clean_dataframe
 from src.infer import run_inference
 from src.logger import configure_logging
@@ -139,6 +142,7 @@ def _load_model() -> tuple:
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     """Startup: read .env, log to the terminal, load the zone table and the model once.
+    Shutdown: send the prediction logs still waiting in memory.
 
     A failed load keeps the API up without a model, so /health can answer 503 with the reason
     instead of the container crashing silently.
@@ -148,6 +152,7 @@ async def lifespan(application: FastAPI):
     configure_logging(log_settings["level"], log_settings["format"])
     state = application.state
     state.model, state.zone_table, state.model_version = None, None, "not loaded"
+    state.prediction_logs, state.log_lock = [], threading.Lock()
     try:
         state.zone_table = utils.load_csv(
             PROJECT_ROOT / SETTINGS["paths"]["zone_table"]
@@ -160,6 +165,9 @@ async def lifespan(application: FastAPI):
         state.model = None
         logger.error("API started without a model: %s", exc)
     yield
+    waiting = _take_logs(state, force=True)
+    if waiting:
+        tracking.log_prediction_batch(SETTINGS, waiting, _serving_labels(state))
 
 
 app = FastAPI(
@@ -178,6 +186,7 @@ async def log_requests(request: Request, call_next):
     to its log line.
     """
     correlation_id = str(uuid.uuid4())
+    request.state.correlation_id = correlation_id
     started = time.perf_counter()
     response = await call_next(request)
     logger.info(
@@ -242,21 +251,74 @@ def _quote(bookings: list[Booking], model, zone_table: pd.DataFrame) -> list[Quo
     ]
 
 
+def _serving_labels(state) -> dict[str, str]:
+    """The model version and Git commit this API runs, stored with each prediction-log batch."""
+    return {"model_version": state.model_version, "git_commit": git_commit()}
+
+
+def _take_logs(state, force: bool = False) -> list[dict]:
+    """Empty the buffer and return its rows once it holds api.log_batch_size rows.
+
+    force (shutdown) returns whatever is waiting. The lock keeps two requests answered at the
+    same time from sending, or losing, the same rows.
+    """
+    with state.log_lock:
+        waiting = state.prediction_logs
+        if not waiting:
+            return []
+        if len(waiting) < SETTINGS["api"]["log_batch_size"] and not force:
+            return []
+        state.prediction_logs = []
+    return waiting
+
+
+def _keep_logs(
+    request: Request, bookings: list[Booking], quotes: list[Quote], latency_ms: float
+) -> list[dict]:
+    """Add one row per quoted booking to the buffer; return a full batch to send, or []."""
+    state = request.app.state
+    logged_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    rows = [
+        {
+            "logged_at": logged_at,
+            "correlation_id": request.state.correlation_id,
+            "model_version": state.model_version,
+            **booking.model_dump(),
+            "predicted_duration_min": quote.predicted_duration_min,
+            "latency_ms": round(latency_ms, 1),
+        }
+        for booking, quote in zip(bookings, quotes)
+    ]
+    with state.log_lock:
+        state.prediction_logs.extend(rows)
+    return _take_logs(state)
+
+
 @app.post("/predict", response_model=PredictResponse)
-def predict(body: PredictRequest, request: Request) -> PredictResponse:
+def predict(
+    body: PredictRequest, request: Request, background_tasks: BackgroundTasks
+) -> PredictResponse:
     """Quote every booking; 422 for bookings the data checks refuse, 503 without a model.
 
     Pydantic answers 422 before this runs when the contract is broken (extra, missing or
     mistyped fields); validate.py answers 422 for values out of range, such as an unknown zone.
+    Quotes are logged; a full batch is sent to W&B after the response, so callers never wait.
     """
     state = request.app.state
     if state.model is None:
         raise HTTPException(
             status_code=503, detail="No model loaded; see /health and the startup log"
         )
+    started = time.perf_counter()
     try:
         quotes = _quote(body.bookings, state.model, state.zone_table)
     except (TypeError, ValueError) as exc:
         logger.warning("Refused %s booking(s): %s", len(body.bookings), exc)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    latency_ms = (time.perf_counter() - started) * 1000
+    batch = _keep_logs(request, body.bookings, quotes, latency_ms)
+    if batch:
+        background_tasks.add_task(
+            tracking.log_prediction_batch, SETTINGS, batch, _serving_labels(state)
+        )
     return PredictResponse(model_version=state.model_version, predictions=quotes)
