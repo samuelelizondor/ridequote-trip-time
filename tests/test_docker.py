@@ -32,7 +32,6 @@ DEVELOPMENT_PATHS = (
     "data/final_check",
     "src/main.py",
     "src/train.py",
-    "src/tracking.py",
 )
 
 

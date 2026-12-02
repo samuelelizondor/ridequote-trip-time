@@ -19,9 +19,16 @@ SETTINGS = {
         "job_type": "training-pipeline",
         "tags": ["test"],
         "model_name": "test_model",
+        "prediction_job_type": "prediction-logs",
+        "prediction_table": "prediction_logs",
     }
 }
 LINEAGE = {"git_commit": "abc123", "raw_data_md5": "0" * 32}
+PREDICTION_ROWS = [
+    {"trip_id": "a", "passenger_count": 1.0, "predicted_duration_min": 5.9},
+    {"trip_id": "b", "passenger_count": None, "predicted_duration_min": 30.4},
+]
+SERVING = {"model_version": "test_model:v0", "git_commit": "abc123"}
 
 
 def test_unit_start_run_returns_none_when_tracking_is_off(monkeypatch, fake_wandb):
@@ -80,6 +87,65 @@ def test_unit_metrics_model_and_exit_code_reach_the_run(fake_wandb, tmp_path):
     assert fake_wandb.exit_code == 1
 
 
+def test_unit_prediction_batch_is_one_table_in_its_own_run(monkeypatch, fake_wandb):
+    """One batch: a new run (job type prediction-logs) holding one table row per prediction."""
+    monkeypatch.setenv("WANDB_ENTITY", "test-entity")
+
+    sent = tracking.log_prediction_batch(SETTINGS, PREDICTION_ROWS, SERVING)
+
+    assert sent is True
+    assert fake_wandb.init_kwargs["entity"] == "test-entity"
+    assert fake_wandb.init_kwargs["project"] == "test-project"
+    assert fake_wandb.init_kwargs["job_type"] == "prediction-logs"
+    assert fake_wandb.init_kwargs["config"] == SERVING
+    assert fake_wandb.init_kwargs["reinit"] == "create_new"
+    table = fake_wandb.logged["prediction_logs"]
+    assert table.columns == ["trip_id", "passenger_count", "predicted_duration_min"]
+    assert table.data == [["a", 1.0, 5.9], ["b", None, 30.4]]
+    assert fake_wandb.exit_code == 0
+
+
+def test_unit_prediction_batch_is_skipped_when_tracking_is_off(monkeypatch, fake_wandb):
+    """No rows, wandb.enabled false or WANDB_MODE=disabled: nothing is sent, nothing breaks."""
+    switched_off = {"wandb": {**SETTINGS["wandb"], "enabled": False}}
+
+    assert tracking.log_prediction_batch(SETTINGS, [], SERVING) is False
+    assert (
+        tracking.log_prediction_batch(switched_off, PREDICTION_ROWS, SERVING) is False
+    )
+    monkeypatch.setenv("WANDB_MODE", "disabled")
+    assert tracking.log_prediction_batch(SETTINGS, PREDICTION_ROWS, SERVING) is False
+    assert not fake_wandb.init_kwargs
+
+
+def test_unit_prediction_batch_without_a_key_warns_instead_of_failing(
+    monkeypatch, fake_wandb, caplog
+):
+    """Online without WANDB_API_KEY: the batch is dropped with a warning; serving goes on."""
+    monkeypatch.delenv("WANDB_API_KEY")
+
+    with caplog.at_level("WARNING", logger="src.tracking"):
+        sent = tracking.log_prediction_batch(SETTINGS, PREDICTION_ROWS, SERVING)
+
+    assert sent is False
+    assert "WANDB_API_KEY is not set" in caplog.text
+    assert not fake_wandb.init_kwargs
+
+
+def test_unit_failed_upload_is_logged_not_raised(monkeypatch, fake_wandb, caplog):
+    """W&B unreachable: the error is logged and the API keeps answering."""
+
+    def unreachable(**kwargs):
+        raise tracking.wandb.errors.CommError("network down")
+
+    monkeypatch.setattr(tracking.wandb, "init", unreachable)
+    with caplog.at_level("ERROR", logger="src.tracking"):
+        sent = tracking.log_prediction_batch(SETTINGS, PREDICTION_ROWS, SERVING)
+
+    assert sent is False
+    assert "network down" in caplog.text
+
+
 def test_unit_dvc_md5_reads_the_pointer_or_returns_unknown(tmp_path):
     """The md5 comes from <file>.dvc; a missing or malformed pointer gives "unknown"."""
     data = tmp_path / "trips.csv"
@@ -132,11 +198,15 @@ def test_integration_git_commit_marks_uncommitted_changes(tmp_path):
 
 
 def test_integration_config_and_raw_data_pointer_feed_tracking():
-    """config.yaml names the W&B project and model; the raw data's DVC pointer gives a real md5."""
-    settings = load_config(CONFIG_PATH, required_sections=("paths", "wandb"))
+    """config.yaml names the W&B project, model and prediction logs; the raw data's DVC pointer
+    gives a real md5."""
+    settings = load_config(CONFIG_PATH, required_sections=("paths", "wandb", "api"))
     wandb_settings = settings["wandb"]
     assert isinstance(wandb_settings["enabled"], bool)
     assert wandb_settings["project"] == "ridequote-trip-time"
     assert wandb_settings["model_name"]
+    assert wandb_settings["prediction_job_type"] != wandb_settings["job_type"]
+    assert wandb_settings["prediction_table"]
+    assert settings["api"]["log_batch_size"] == 20
     md5 = tracking.dvc_md5(CONFIG_PATH.parent / settings["paths"]["raw_data"])
     assert len(md5) == 32 and int(md5, 16) >= 0
