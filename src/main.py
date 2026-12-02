@@ -24,6 +24,7 @@ from src import (
     utils,
     validate,
 )
+from src.logger import configure_logging
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -56,33 +57,6 @@ def _feature_columns() -> list[str]:
     """All model inputs, in group order: numeric, categorical, target-encoded."""
     groups = SETTINGS["features"]
     return groups["numeric"] + groups["categorical"] + groups["target_encoded"]
-
-
-def configure_logging() -> None:
-    """Configure logging once per run: terminal and log file, one format, level from SETTINGS.
-
-    Inputs: none; reads SETTINGS["logging"] (format, level) and SETTINGS["paths"]["log_file"].
-    Outputs: None; the root logger writes to the terminal and the log file (folder created).
-    Why: every module logs through one setup; a second call replaces only the handlers it added
-    before, so lines are never duplicated and pytest's own capture handler stays in place.
-    """
-    root = logging.getLogger()
-    names = ("pipeline-terminal", "pipeline-file")
-    for handler in [old for old in root.handlers if old.get_name() in names]:
-        root.removeHandler(handler)
-        handler.close()
-    log_path = _path("log_file")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter(SETTINGS["logging"]["format"])
-    handlers = (
-        logging.StreamHandler(),
-        logging.FileHandler(log_path, encoding="utf-8"),
-    )
-    for name, handler in zip(names, handlers):
-        handler.set_name(name)
-        handler.setFormatter(formatter)
-        root.addHandler(handler)
-    root.setLevel(SETTINGS["logging"]["level"])
 
 
 def _validation_arguments(training: bool) -> dict:
@@ -333,7 +307,8 @@ def main() -> None:
     and exits with code 1.
     Why: bad data or config stops the run with one logged error and an exit code scripts can check.
     """
-    configure_logging()
+    log_settings = SETTINGS["logging"]
+    configure_logging(log_settings["level"], log_settings["format"], _path("log_file"))
     logger.info("Using config %s", config.CONFIG_PATH)
     try:
         run()

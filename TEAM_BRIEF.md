@@ -71,7 +71,7 @@ Decisions: infer: `min_prediction=None` extra parameter, a floor for regression 
 
 Decisions: main: settings from `config.yaml`, paths resolved from `PROJECT_ROOT` at run time; recipe section holds `target_encoder_folds`; gates reported as met / NOT met, "not for release" when any fails, run continues (exit 0); bad data or config: logged, exit 1; test audit reported only; real run reproduces README numbers
 
-Decisions: logging: `logging.getLogger(__name__)` in every module, no print; `configure_logging()` in `main.py` only (terminal + `logs/pipeline.log`, one format, level and path from `config.yaml`, replaces only its own handlers); lazy `%s` arguments, no f-strings in logger calls; WARNING for dropped training rows, gates not met and a failed test audit; `main()` logs the exception and exits 1; `logs/` git-ignored
+Decisions: logging: `logging.getLogger(__name__)` in every module, no print; `configure_logging()` in `src/logger.py`, called once by `main.py` (terminal + `logs/pipeline.log`, one format, level and path from `config.yaml`, replaces only its own handlers; the API will call it with the terminal only); lazy `%s` arguments, no f-strings in logger calls; WARNING for dropped training rows, gates not met and a failed test audit; `main()` logs the exception and exits 1; `logs/` git-ignored
 
 Decisions: config: every setting in `config.yaml`, read by `src/config.py` (`load_config`, `yaml.safe_load`; fails fast naming the file and missing sections); `CONFIG_PATH` in `src/config.py`; YAML values starting with `>=`, `<=` or `%` are quoted; README values checked against `config.yaml`
 
