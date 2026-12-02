@@ -177,12 +177,27 @@ pytest --cov=src --cov-branch
 flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
 ```
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request to `dev` or `main` and on every push to `main`. `dev` and `main` accept a merge only when both checks pass:
+
+- `lint`: the flake8 command above, in seconds.
+- `test-and-build`: rebuilds the environment from `conda-lock.yml`, pulls the data with DVC, stops if `dvc.lock` no longer matches the code, settings or data (run `dvc repro` and commit `dvc.lock`), runs `dvc repro` with W&B off (every quality gate), runs the tests with at least 90 % branch coverage, and builds the Docker image.
+
+Each run's Summary shows the gate results; its artifact keeps `logs/pipeline.log`, `reports/predictions.csv`, `coverage.xml` and `dvc.lock` for 30 days. The model CI trains is only evidence that the pipeline still reproduces: it is never uploaded or deployed. CI reads the data with a DagsHub token, set once per repository:
+
+```bash
+gh secret set DAGSHUB_TOKEN
+gh variable set DAGSHUB_USER --body samuelelizondor
+```
+
 ### Structure
 
 ```text
 config.yaml        every setting: paths, cleaning rules, features, model, gates
 dvc.yaml           the pipeline as one DVC stage (paths read from config.yaml)
 dvc.lock           md5 of the data, code, settings and outputs of the last run
+.github/workflows/ci.yml  CI on every pull request: lint, dvc.lock check, pipeline, tests, image build
 environment.yml    packages, readable list (conda-lock.yml is generated from it)
 conda-lock.yml     exact packages per platform: laptop, Docker, CI
 Dockerfile         the API image: locked packages, serving code, one model
