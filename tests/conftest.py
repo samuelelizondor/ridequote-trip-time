@@ -1,8 +1,19 @@
 """Shared test setup: no test talks to W&B; tests that check tracking switch in recording fakes."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+
+def pytest_configure(config):
+    """Create the parent of pytest.ini's --basetemp folder (.pytest_cache) when it is missing.
+
+    pytest creates only the basetemp folder itself, so on a fresh clone (CI, the grader) every test
+    that uses tmp_path errored until a first run had made .pytest_cache.
+    """
+    if config.option.basetemp:
+        Path(config.option.basetemp).parent.mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture(autouse=True)
