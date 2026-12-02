@@ -146,7 +146,10 @@ wandb:
   job_type: training-pipeline
   tags: [hist-gradient-boosting, quantile-0.58]
   model_name: trip_time_model  # registry name: each gated run adds a version (v0, v1, ...)
+  prediction_job_type: prediction-logs  # the API's prediction batches, apart from training runs
+  prediction_table: prediction_logs  # W&B table holding one row per quoted booking
 
 # Prediction API (src/api.py): where the model comes from is set in .env (MODEL_SOURCE)
 api:
   max_bookings_per_request: 1000  # larger requests get 422; batch jobs use python -m src.main
+  log_batch_size: 20  # quotes kept in memory, then sent to W&B together (the rest at shutdown)
