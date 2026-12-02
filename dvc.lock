@@ -5,8 +5,8 @@ stages:
     deps:
     - path: config.yaml
       hash: md5
-      md5: a56494bc116c2c1924357ad97745112f
-      size: 3673
+      md5: f00815c7ed0fb737a613ce90b6550b56
+      size: 3684
     - path: data/inference/new_bookings_2024_02.csv
       hash: md5
       md5: d8da9ab3caf1e107c5f2cc77e9f0f024
@@ -35,5 +35,5 @@ stages:
       size: 1881738
     - path: reports/predictions.csv
       hash: md5
-      md5: c5b14f8b59ade9fd7419c4bf8c16fffc
-      size: 964686
+      md5: bf0d9b94222b405c4841cd2254cdae92
+      size: 964697

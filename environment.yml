@@ -1,6 +1,6 @@
 # environment.yml: conda environment for the RideQuote trip-time pipeline, tests and notebook.
 # Rebuild with: conda env create -f environment.yml
-name: ridequote-eta
+name: ridequote-trip-time
 channels:
   - conda-forge
 dependencies:

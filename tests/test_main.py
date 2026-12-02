@@ -120,14 +120,14 @@ def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch, ca
     settings = pipeline.SETTINGS
     paths = {key: tmp_path / value for key, value in settings["paths"].items()}
     id_column = settings["problem"]["id_column"]
-    eta_column = settings["output"]["prediction_column"]
+    prediction_column = settings["output"]["prediction_column"]
     assert paths["processed_data"].is_file()
     predictions = pd.read_csv(paths["predictions"])
     assert len(predictions) == len(bookings)
     assert predictions.columns[0] == id_column
-    assert predictions.columns[-1] == eta_column
+    assert predictions.columns[-1] == prediction_column
     assert list(predictions[id_column]) == list(bookings["trip_id"])
-    assert predictions[eta_column].min() >= settings["cleaning"]["min_minutes"]
+    assert predictions[prediction_column].min() >= settings["cleaning"]["min_minutes"]
     assert hasattr(load_model(paths["model"]), "predict")
     log_text = paths["log_file"].read_text(encoding="utf-8")
     assert " | INFO | src.utils | Loading CSV: " in log_text

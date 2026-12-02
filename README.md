@@ -8,11 +8,11 @@ Evidence: our first model passed every check on a random split (bias -0.70 min).
 
 ### Context
 
-Client: RideQuote NYC (hypothetical), a ride-booking app for New York City yellow taxis. Business unit: Pricing and ETA product team.
+Client: RideQuote NYC (hypothetical), a ride-booking app for New York City yellow taxis. Business unit: Pricing and Quotes product team.
 
 Maturity: data MEDIUM (bookings and trips are logged daily, with no quality checks or versioning); tools LOW (quotes come from a zone-pair median table rebuilt by hand in SQL); processes and people LOW to MEDIUM (estimates; a small SQL and Python team, no models in production).
 
-Owner after delivery: the data platform team runs the prediction service and retraining. The Pricing and ETA product owner approves each release and owns the quote-accuracy KPI.
+Owner after delivery: the data platform team runs the prediction service and retraining. The Pricing and Quotes product owner approves each release and owns the quote-accuracy KPI.
 
 Target level: pipeline. Training is reproducible and tested, CI runs the tests and quality gates on every pull request, and the model is served through an API. Releases go through a reviewed pull request.
 
@@ -96,7 +96,7 @@ RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by 
 
 ```bash
 conda env create -f environment.yml
-conda activate ridequote-eta
+conda activate ridequote-trip-time
 ```
 
 ### Data
