@@ -19,6 +19,7 @@ from sklearn.model_selection import train_test_split
 from src import (
     clean_data,
     config,
+    contract,
     evaluate,
     features,
     infer,
@@ -63,33 +64,13 @@ def _path(key: str) -> Path:
 
 
 def _feature_columns() -> list[str]:
-    """All model inputs, in group order: numeric, categorical, target-encoded."""
-    groups = SETTINGS["features"]
-    return groups["numeric"] + groups["categorical"] + groups["target_encoded"]
+    """All model inputs, in group order (src/contract.py, shared with the API)."""
+    return contract.feature_columns(SETTINGS)
 
 
 def _validation_arguments(training: bool) -> dict:
-    """Arguments for validate_dataframe; each column name and range comes from SETTINGS once."""
-    problem, cleaning = SETTINGS["problem"], SETTINGS["cleaning"]
-    feature_columns = _feature_columns()
-    target = problem["target_column"] if training else None
-    contract = [problem["id_column"], problem["time_column"]] + (
-        [target] if training else []
-    )
-    zones = cleaning["columns"]
-    return {
-        "required_columns": feature_columns,
-        "target_column": target,
-        "non_negative_columns": SETTINGS["validation"]["non_negative_columns"],
-        "valid_zone_range": SETTINGS["validation"]["valid_zone_range"],
-        "target_range": (
-            [cleaning["min_minutes"], cleaning["max_minutes"]] if training else None
-        ),
-        "allowed_columns": contract + feature_columns,
-        "zone_columns": [zones["pickup_zone"], zones["dropoff_zone"]],
-        "numeric_columns": SETTINGS["features"]["numeric"]
-        + [zones["pickup_zone"], zones["dropoff_zone"]],
-    }
+    """Arguments for validate_dataframe (src/contract.py, shared with the API)."""
+    return contract.validation_arguments(SETTINGS, training)
 
 
 def split_data(
@@ -291,10 +272,10 @@ def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
         bookings, zone_table=zone_table, rules=SETTINGS["cleaning"]
     )
     validate.validate_dataframe(cleaned, **_validation_arguments(training=False))
-    regression = problem["problem_type"] == "regression"
-    floor = SETTINGS["cleaning"]["min_minutes"] if regression else None
     scored = infer.run_inference(
-        model, cleaned[_feature_columns()], min_prediction=floor
+        model,
+        cleaned[_feature_columns()],
+        min_prediction=contract.prediction_floor(SETTINGS),
     )
     quotes = cleaned[[problem["id_column"]] + output["context_columns"]].copy()
     quotes[output["prediction_column"]] = scored["prediction"].round(output["decimals"])

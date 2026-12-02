@@ -13,7 +13,11 @@ dependencies:
   - joblib
   - pyyaml  # reads config.yaml (yaml.safe_load)
   - python-dotenv  # loads .env (W&B key, entity, mode) in main.py
-  - wandb  # experiment tracking and model registry (src/tracking.py)
+  - wandb  # experiment tracking and model registry (src/tracking.py, src/registry.py)
+
+  # Serving: the prediction API (src/api.py)
+  - fastapi  # web framework; Pydantic (installed with it) checks every request
+  - uvicorn  # the server that runs the API
 
   # Data and pipeline versioning: data on DagsHub, dvc.yaml and dvc.lock in Git
   - dvc=3.67.1
@@ -21,6 +25,7 @@ dependencies:
   # Development tools: check the code, not needed to run it
   - pytest
   - pytest-cov  # coverage report: pytest --cov=src
+  - httpx2  # HTTP client behind FastAPI's TestClient (tests/test_api.py)
   - black  # formatter, run before flake8
   - flake8  # style checker
   - radon  # cyclomatic complexity per function: radon cc src -s

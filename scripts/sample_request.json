@@ -1,0 +1,25 @@
+{
+  "bookings": [
+    {
+      "trip_id": "2024-02-0000001",
+      "tpep_pickup_datetime": "2024-02-24 07:34:17",
+      "passenger_count": 1.0,
+      "PULocationID": 141,
+      "DOLocationID": 162
+    },
+    {
+      "trip_id": "2024-02-0000029",
+      "tpep_pickup_datetime": "2024-02-19 15:36:01",
+      "passenger_count": 1.0,
+      "PULocationID": 132,
+      "DOLocationID": 189
+    },
+    {
+      "trip_id": "2024-02-0000291",
+      "tpep_pickup_datetime": "2024-02-12 12:58:46",
+      "passenger_count": null,
+      "PULocationID": 163,
+      "DOLocationID": 138
+    }
+  ]
+}
