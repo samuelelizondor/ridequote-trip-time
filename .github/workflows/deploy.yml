@@ -105,7 +105,7 @@ jobs:
           WANDB_ENTITY: ${{ vars.WANDB_ENTITY }}
         run: python scripts/fetch_prod_model.py
 
-      - name: Image tags from the release (1.0.0, 1.0, latest, sha-abc1234)
+      - name: Image tags from the release (for v1.0.1, 1.0.1, 1.0, latest, sha-abc1234)
         id: meta
         uses: docker/metadata-action@v6
         with:
