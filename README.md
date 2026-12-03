@@ -41,7 +41,7 @@ The bias range is asymmetric because short quotes make riders late. The ±3 min 
 
 Current model (reproduced by the modular pipeline, `python -m src.main`): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass on the validation and test splits. Final check (March 2024, held back and scored once with the released model, `notebooks/final_check_2024_03.ipynb`): mae 3.79, on-time 57.6%, big misses 6.7%, bias -1.13. Two gates are not met: `bias` (limit -1.0) and `on_time_share` (57.7%). Quotes drifted short one month after validation, the risk listed below; nothing was retuned on this result.
 
-Releases: 1.0.0 ships a plain-mean baseline (the same gradient boosting with squared-error loss: validation mae 3.58, on-time 58.3%, big misses 5.5%, bias -0.93, all gates met); the quantile model above is the candidate for 1.1.0, promoted only because it beats the baseline on every validation metric. See the [Changelog](#changelog).
+Releases: 1.0.1 ships a plain-mean baseline (the same gradient boosting with squared-error loss: validation mae 3.58, on-time 58.3%, big misses 5.5%, bias -0.93, all gates met); the quantile model above is the candidate for 1.1.0, promoted only because it beats the baseline on every validation metric. See the [Changelog](#changelog).
 
 ### Solution
 
@@ -98,7 +98,7 @@ RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by 
 
 | What | Link |
 | --- | --- |
-| Live API (Render): try it at `/docs` | added with release 1.0.0 |
+| Live API (Render): try it at `/docs` | added with release 1.0.1 |
 | Experiment tracking and model registry (W&B) | [wandb.ai/samuelelizondor-mlops/ridequote-trip-time](https://wandb.ai/samuelelizondor-mlops/ridequote-trip-time) |
 | Data versions (DagsHub) | [dagshub.com/samuelelizondor/ridequote-trip-time](https://dagshub.com/samuelelizondor/ridequote-trip-time) |
 | Releases and their images | [GitHub Releases](https://github.com/samuelelizondor/ridequote-trip-time/releases), [GHCR package](https://github.com/samuelelizondor/ridequote-trip-time/pkgs/container/ridequote-trip-time) |
@@ -211,15 +211,15 @@ A person decides **what** ships (moves the W&B alias `prod` to a gated model ver
 
 1. `guard` (`release-guard.yml`): the release tag must be on `main`, so only reviewed, checked code ships.
 2. `ci`: the full CI again, on the tagged commit.
-3. `publish-image`: `scripts/fetch_prod_model.py` downloads the version `prod` points to (for example `trip_time_model:v1`; never the model CI trained), the image is built with it, labelled with the model version and commit, smoke-tested as a container (`scripts/smoke_test.py`: `/health` on the release commit and model, three quotes), and only then pushed to GHCR as `1.0.0`, `1.0`, `latest` and `sha-abc1234`.
+3. `publish-image`: DVC pulls the zone table the image needs (`data/reference/taxi_zones.csv`, on DagsHub, not in Git; the training data is never pulled), `scripts/fetch_prod_model.py` downloads the version `prod` points to (for example `trip_time_model:v1`; never the model CI trained), the image is built with it, labelled with the model version and commit, smoke-tested as a container (`scripts/smoke_test.py`: `/health` on the release commit and model, three quotes), and only then pushed to GHCR as `1.0.1`, `1.0`, `latest` and `sha-abc1234`.
 4. `deploy`: Render's deploy hook runs that exact image; the smoke test then waits (up to 20 minutes: free services sleep) until the live `/health` reports the release commit and model, and quotes the sample bookings.
 
 **One-time setup**
 
-1. Secrets and variables, besides CI's: `gh secret set WANDB_API_KEY`, `gh variable set WANDB_ENTITY --body samuelelizondor-mlops`.
+1. Secrets and variables, besides CI's (`DAGSHUB_TOKEN` and `DAGSHUB_USER`, which the release also uses for the zone table): `gh secret set WANDB_API_KEY`, `gh variable set WANDB_ENTITY --body samuelelizondor-mlops`.
 2. Publish the first release (below). Its `deploy` job stops at "Check required deploy settings": expected, the Render service does not exist yet. The image is already on GHCR.
 3. Make the package public: GitHub profile > Packages > `ridequote-trip-time` > Package settings > Change visibility > Public (Render then pulls it without a password).
-4. Render > New > Web Service > Existing Image: `ghcr.io/samuelelizondor/ridequote-trip-time:1.0.0`, Free plan, Health Check Path `/health`, environment variables `WANDB_API_KEY` and `WANDB_ENTITY` (only for the prediction logs: the model is already inside the image). Turn Auto-Deploy off if offered and copy the Deploy Hook URL (it works like a password).
+4. Render > New > Web Service > Existing Image: `ghcr.io/samuelelizondor/ridequote-trip-time:1.0.1`, Free plan, Health Check Path `/health`, environment variables `WANDB_API_KEY` and `WANDB_ENTITY` (only for the prediction logs: the model is already inside the image). Turn Auto-Deploy off if offered and copy the Deploy Hook URL (it works like a password).
 5. `gh secret set RENDER_DEPLOY_HOOK_URL` (paste the hook) and `gh variable set RENDER_SERVICE_URL --body https://<service>.onrender.com`, then rerun the release's failed jobs: `deploy` goes green.
 
 **How to release**
@@ -230,7 +230,7 @@ A person decides **what** ships (moves the W&B alias `prod` to a gated model ver
 4. GitHub > Releases > Draft a new release > new tag `vX.Y.Z` on `main` > Publish release. A draft or a bare tag starts nothing; published tags are never moved or reused.
 5. Watch Actions > "CD - Deploy to Render". When it is green, `/health` shows the new `git_commit` and `model_version`.
 
-**Rollback**: Actions > "CD - Deploy to Render" > Run workflow > branch `main`, tag of the release to go back to (for example `v1.0.0`). `guard`, `ci` and `publish-image` are skipped: Render redeploys the existing image `ghcr.io/samuelelizondor/ridequote-trip-time:1.0.0`, so code and model go back together and nothing is rebuilt, then the live smoke test runs. Afterwards move `prod` back to the version that release serves (its `/health` shows it), so the next release does not ship the rolled-back model again. To roll forward, run the workflow again with the newer tag.
+**Rollback**: Actions > "CD - Deploy to Render" > Run workflow > branch `main`, tag of the release to go back to (for example `v1.0.1`). `guard`, `ci` and `publish-image` are skipped: Render redeploys the existing image `ghcr.io/samuelelizondor/ridequote-trip-time:1.0.1`, so code and model go back together and nothing is rebuilt, then the live smoke test runs. Afterwards move `prod` back to the version that release serves (its `/health` shows it), so the next release does not ship the rolled-back model again. To roll forward, run the workflow again with the newer tag.
 
 Rollback log (rehearsals and real rollbacks, newest first):
 
@@ -246,7 +246,8 @@ Application releases (Git tag, image tag) and model versions (W&B) are numbered 
 
 | Release | Date | Model (W&B) | W&B run | Validation (mae, on-time, big misses, bias) | Change |
 | --- | --- | --- | --- | --- | --- |
-| 1.0.0 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | First release: plain-mean baseline (`loss: squared_error`) |
+| 1.0.0 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | Not deployed: the image build stopped because the zone table (DVC-tracked, not in Git) was missing from the release checkout. No image exists for 1.0.0 |
+| 1.0.1 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | First deployed release: the plain-mean baseline (`loss: squared_error`); the release job now pulls the zone table from DagsHub before building the image |
 
 ### Structure
 

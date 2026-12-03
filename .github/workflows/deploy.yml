@@ -3,19 +3,20 @@
 # Automation decides HOW:
 #   guard          the release tag must be on main (release-guard.yml)
 #   ci             the full CI again, on the tagged commit (ci.yml)
-#   publish-image  resolve prod to one version (e.g. trip_time_model:v1), bake it into ONE image with the
-#                  code, smoke test that container, push it to ghcr.io (1.0.0, 1.0, latest, sha-abc1234)
+#   publish-image  pull the zone table (DagsHub), resolve prod to one version (e.g. trip_time_model:v1),
+#                  bake both into ONE image with the code, smoke test that container, push it to ghcr.io
+#                  (1.0.1, 1.0, latest, sha-abc1234)
 #   deploy         Render (image-backed service) runs THAT image; smoke test the live URL
 # The model CI trains only proves the pipeline reproduces; it is never shipped.
 #
-# Rollback: Actions > "CD - Deploy to Render" > Run workflow > tag (e.g. v1.0.0).
-#   guard, ci and publish-image are skipped; Render redeploys the existing image ghcr.io/<owner>/<repo>:1.0.0
+# Rollback: Actions > "CD - Deploy to Render" > Run workflow > tag (e.g. v1.0.1).
+#   guard, ci and publish-image are skipped; Render redeploys the existing image ghcr.io/<owner>/<repo>:1.0.1
 #   (code and model go back together, nothing is rebuilt). Then move prod back in W&B to the version that
 #   release serves (/health shows it), so the next release does not ship the rolled-back model again.
 #
 # One-time setup (README, Release and deploy)
-#   Secrets    RENDER_DEPLOY_HOOK_URL, WANDB_API_KEY (and DAGSHUB_TOKEN for ci.yml)
-#   Variables  RENDER_SERVICE_URL, WANDB_ENTITY (and DAGSHUB_USER for ci.yml)
+#   Secrets    RENDER_DEPLOY_HOOK_URL, WANDB_API_KEY, DAGSHUB_TOKEN (ci.yml and the zone table)
+#   Variables  RENDER_SERVICE_URL, WANDB_ENTITY, DAGSHUB_USER
 
 name: CD - Deploy to Render
 
@@ -25,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to redeploy (rollback), e.g. v1.0.0"
+        description: "Release tag to redeploy (rollback), e.g. v1.0.1"
         required: true
         type: string
 
@@ -79,16 +80,30 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The prod model, not CI's: written to models/model.joblib, where the Dockerfile copies it from.
-      # wandb at the version conda-lock.yml pins for Linux (it brings PyYAML, which src/config.py needs)
+      # Only what this job runs, at the versions conda-lock.yml pins for Linux
+      # (wandb brings PyYAML, which src/config.py needs)
+      - name: Install the release tools (wandb, dvc)
+        run: pip install "wandb==0.31.2" "dvc==3.67.1"
+
+      # The Dockerfile copies the zone table, which lives on DagsHub, not in Git: a checkout has only
+      # its pointer. Pull that one file, the version the tag's pointer names (no training data)
+      - name: Pull the zone table the image needs (DagsHub)
+        env:
+          DAGSHUB_USER: ${{ vars.DAGSHUB_USER }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          dvc remote modify dagshub --local auth basic
+          dvc remote modify dagshub --local user "$DAGSHUB_USER"
+          dvc remote modify dagshub --local password "$DAGSHUB_TOKEN"
+          dvc pull data/reference/taxi_zones.csv.dvc
+
+      # The prod model, not CI's: written to models/model.joblib, where the Dockerfile copies it from
       - name: Resolve the W&B alias prod to one version and download it
         id: model
         env:
           WANDB_API_KEY: ${{ secrets.WANDB_API_KEY }}
           WANDB_ENTITY: ${{ vars.WANDB_ENTITY }}
-        run: |
-          pip install "wandb==0.31.2"
-          python scripts/fetch_prod_model.py
+        run: python scripts/fetch_prod_model.py
 
       - name: Image tags from the release (1.0.0, 1.0, latest, sha-abc1234)
         id: meta
