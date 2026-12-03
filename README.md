@@ -161,7 +161,7 @@ curl -s -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json
 - 422: a missing, extra or mistyped field (the Pydantic contract), or a value the data checks refuse, such as an unknown zone or an unreadable pickup time.
 - No ML logic in the API: each booking is cleaned, validated and scored with the same functions and model as `python -m src.main`, so a live quote equals the batch quote of the same booking (tested).
 - The API serves `models/model.joblib` by default. With `MODEL_SOURCE=wandb` in `.env`, it serves the W&B version that carries the alias `prod` instead (`WANDB_MODEL_ALIAS` changes the alias).
-- Prediction logs: every quote is kept in memory with its booking, model version, correlation ID, time and latency. Once 20 are waiting (`api.log_batch_size` in `config.yaml`), they all go to W&B after the response, as the table `prediction_logs` in a run of job type `prediction-logs` (filter the project's runs by job type to see them). Stopping the API sends whatever is still waiting. Refused requests (422) log nothing.
+- Prediction logs: every quote is kept in memory with its booking, model version, correlation ID, time and latency. Once 20 are waiting (`api.log_batch_size` in `config.yaml`), they all go to W&B after the response, as the table `prediction_logs` in a run of job type `prediction-logs` (filter the project's runs by job type to see them). Stopping the API tries to send whatever is still waiting; on Render the container can stop before that upload finishes, so those last rows can be lost (it happened to the deploy smoke tests' quotes). Refused requests (422) log nothing.
 - Logging never blocks or breaks a quote: without `WANDB_API_KEY`, or with W&B unreachable, the batch is dropped with a warning in the log. With `WANDB_MODE=disabled`, nothing is sent. A crash loses the rows still waiting: this is monitoring, not an audit record.
 
 ### Run in Docker
@@ -236,9 +236,26 @@ Rollback log (rehearsals and real rollbacks, newest first):
 
 | Date | From | Back to | Why |
 | --- | --- | --- | --- |
-| (none yet) | | | |
+| 2026-12-03 | 1.1.0 (`trip_time_model:v0`) | 1.0.1 (`trip_time_model:v1`) | Rehearsal. [Run 47045565635](https://github.com/samuelelizondor/ridequote-trip-time/actions/runs/47045565635): only `deploy` ran, Render redeployed the image `1.0.1` and the live smoke test passed in about a minute; `/health` showed `trip_time_model:v1` and commit `e4ea1b8`, and `prod` moved back to v1. Rolled forward with tag `v1.1.0` ([run 47046007933](https://github.com/samuelelizondor/ridequote-trip-time/actions/runs/47046007933)) and `prod` returned to v0 |
 
-To see a batch of prediction logs right away, send 20 bookings in one request: `curl -s -X POST https://<service>.onrender.com/predict -H "Content-Type: application/json" --data @scripts/monitoring_request.json`. Copy the response's `x-correlation-id` header (add `-i` to see it), then find it in W&B (job type `prediction-logs`, table `prediction_logs`) and in Render > Logs.
+To see a batch of prediction logs right away, send 20 bookings in one request: `curl -s -X POST https://ridequote-trip-time.onrender.com/predict -H "Content-Type: application/json" --data @scripts/monitoring_request.json`. Copy the response's `x-correlation-id` header (add `-i` to see it), then find it in W&B (job type `prediction-logs`, table `prediction_logs`) and in Render > Logs.
+
+### Model card
+
+| Item | Value |
+| --- | --- |
+| Model | `HistGradientBoostingRegressor` with quantile loss at 0.58 (aimed slightly above the median, because short quotes make riders late), 300 iterations, learning rate 0.1, saved with its preprocessing as one scikit-learn Pipeline |
+| Target and output | `duration_min`, drop-off time minus pickup time; the API returns `predicted_duration_min`, in minutes, rounded to one decimal |
+| Inputs | Known at booking only: pickup and drop-off zone, requested pickup time, passenger count. Derived: straight-line zone distance, hour, weekday, weekend, boroughs, airport and same-zone flags, and typical trip times per zone, zone pair and time band (target-encoded in 5 folds, training rows only) |
+| Intended use | The trip-time estimate on the booking screen, for information only: it sets no price or dispatch order |
+| Training data | NYC TLC yellow taxi, January 2024: 200,000 sampled trips, 193,136 after cleaning, split by time 70/15/15 (135,194 train, 28,971 validation, 28,971 test); versioned with DVC on DagsHub |
+| Metric and gates | `mae` <= 4.10 min, `on_time_share` (within ±3 min) >= 57.7%, `big_miss_share` (over 10 min off) <= 9.0%, `bias` -1.0 to +2.0 min, test mae <= 1.05 x validation mae ([Goal and success metrics](#goal-and-success-metrics)) |
+| Gate result, validation | mae 3.55 min, on-time 58.6%, big misses 5.4%, bias -0.86: every gate met |
+| Gate result, test | mae 3.42 min, on-time 60.0%, big misses 4.9%, bias -0.76; test/validation mae 0.96: met |
+| Final check, March 2024 | mae 3.79 min, on-time 57.6%, big misses 6.7%, bias -1.13: `bias` and `on_time_share` not met (quotes drift short a month later) |
+| Limits | Public TLC trips stand in for RideQuote's own; one winter month of training data; quotes drift short over time; weaker in outer boroughs (Queens bias -2.2); bookings in unknown zones get a quote with the distance filled in from training data; no retraining or drift monitoring yet ([Open gaps](#open-gaps)) |
+| Version served | `trip_time_model:v0`, aliased `prod` in W&B, live since release 1.1.0. A release image holds the version `prod` pointed to when it was built; `/health` reports it |
+| Lineage | v0 was trained at commit `8ec187a` on raw data md5 `1e8565fc66e4aca1a8379cbfcf37c742` (the `.dvc` pointer's); its file md5 `c88b14afc2af5572348390485384e7ec` is the model's in `dvc.lock` |
 
 ### Changelog
 
