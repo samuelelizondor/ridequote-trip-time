@@ -5,6 +5,7 @@ it saved, so a live quote can be compared with the batch quote of the same booki
 runs the API's startup; W&B is replaced by a fake download, so no test needs the network.
 """
 
+import importlib.util
 import json
 import shutil
 from pathlib import Path
@@ -328,3 +329,49 @@ def test_integration_refused_bookings_are_not_logged(served, start_api, sent_bat
         )
 
     assert sent_batches == []
+
+
+def test_integration_monitoring_request_fills_exactly_one_log_batch(
+    served, start_api, sent_batches
+):
+    """scripts/monitoring_request.json (the live demo): one request, one full batch sent to W&B.
+
+    Its correlation ID is on every row, so the response header, the W&B table and the server log
+    line can be matched.
+    """
+    request = SAMPLE_REQUEST.with_name("monitoring_request.json")
+    monitoring = json.loads(request.read_text(encoding="utf-8"))
+    bookings = monitoring["bookings"]
+    assert len(bookings) == api.SETTINGS["api"]["log_batch_size"]
+    assert len({booking["trip_id"] for booking in bookings}) == len(bookings)
+
+    with start_api(served[0]) as client:
+        response = client.post("/predict", json=monitoring)
+        sent_while_serving = len(sent_batches)
+
+    assert response.status_code == 200
+    assert sent_while_serving == len(sent_batches) == 1
+    rows, _ = sent_batches[0]
+    assert [row["trip_id"] for row in rows] == [b["trip_id"] for b in bookings]
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert {row["correlation_id"] for row in rows} == {correlation_id}
+
+
+def test_integration_smoke_test_script_passes_against_the_api(client, capsys):
+    """scripts/smoke_test.py, the release check, passes against the real API: health, quotes."""
+    script = SAMPLE_REQUEST.with_name("smoke_test.py")
+    spec = importlib.util.spec_from_file_location("smoke_test", script)
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+
+    def send(url, payload=None, timeout=60):
+        path = "/" + url.rsplit("/", 1)[-1]
+        response = client.post(path, json=payload) if payload else client.get(path)
+        return response.status_code, response.json(), dict(response.headers)
+
+    smoke.run(
+        ["--url", "http://testserver", "--expect-model-version", "local"], send=send
+    )
+    output = capsys.readouterr().out
+    assert "SMOKE TEST PASSED" in output and "3 quotes" in output
+    assert "correlation id" in output

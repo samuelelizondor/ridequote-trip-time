@@ -148,6 +148,11 @@ def test_unit_dockerfile_follows_the_image_rules():
     )
     assert "uvicorn src.api:app" in dockerfile and "${PORT:-8000}" in dockerfile
     assert "ARG MODEL_VERSION" in dockerfile and "ARG GIT_COMMIT" in dockerfile
+    # Labels: GHCR and docker inspect show which commit and model an image carries
+    one_line = dockerfile.replace("\\\n", " ")  # join continued lines
+    labels = " ".join(re.findall(r"^LABEL (.+)$", one_line, flags=re.MULTILINE))
+    assert "org.opencontainers.image.revision=$GIT_COMMIT" in labels
+    assert "ridequote.model-version=$MODEL_VERSION" in labels
     # Slim Debian has no system CA certificates: W&B uploads need the env's bundle
     assert "SSL_CERT_FILE=/opt/env/ssl/cacert.pem" in dockerfile
 

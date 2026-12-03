@@ -4,6 +4,7 @@ Unit tests use recording fakes (tests/conftest.py), never the network; the integ
 the real config.yaml, the real DVC pointer and a real Git repository in tmp_path.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,7 @@ SETTINGS = {
         "enabled": True,
         "project": "test-project",
         "job_type": "training-pipeline",
+        "run_name": "01-test-baseline",
         "tags": ["test"],
         "model_name": "test_model",
         "prediction_job_type": "prediction-logs",
@@ -57,6 +59,7 @@ def test_unit_start_run_sends_names_settings_and_lineage(monkeypatch, fake_wandb
     sent = fake_wandb.init_kwargs
     assert (sent["entity"], sent["project"]) == ("test-entity", "test-project")
     assert (sent["job_type"], sent["tags"]) == ("training-pipeline", ["test"])
+    assert sent["name"] == "01-test-baseline"
     assert sent["config"] == {**SETTINGS, "lineage": LINEAGE}
     monkeypatch.setenv("WANDB_ENTITY", "")
     tracking.start_run(SETTINGS, LINEAGE)
@@ -207,6 +210,10 @@ def test_integration_config_and_raw_data_pointer_feed_tracking():
     assert wandb_settings["model_name"]
     assert wandb_settings["prediction_job_type"] != wandb_settings["job_type"]
     assert wandb_settings["prediction_table"]
+    # A readable run name: a number, then the model; its role (baseline or candidate) is a tag
+    roles = {"baseline", "candidate"} & set(wandb_settings["tags"])
+    assert re.fullmatch(r"\d{2}-[a-z0-9.-]+", wandb_settings["run_name"])
+    assert len(roles) == 1 and roles.pop() in wandb_settings["run_name"]
     assert settings["api"]["log_batch_size"] == 20
     md5 = tracking.dvc_md5(CONFIG_PATH.parent / settings["paths"]["raw_data"])
     assert len(md5) == 32 and int(md5, 16) >= 0
