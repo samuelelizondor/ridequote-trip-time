@@ -246,7 +246,7 @@ Application releases (Git tag, image tag) and model versions (W&B) are numbered 
 
 | Release | Date | Model (W&B) | W&B run | Validation (mae, on-time, big misses, bias) | Change |
 | --- | --- | --- | --- | --- | --- |
-| 1.0.0 | (release date) | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | First release: plain-mean baseline (`loss: squared_error`) |
+| 1.0.0 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | First release: plain-mean baseline (`loss: squared_error`) |
 
 ### Structure
 
