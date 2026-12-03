@@ -176,7 +176,7 @@ docker run --rm -p 8000:8000 ridequote-api
 Then call it with the same `curl` as above, or open http://127.0.0.1:8000/docs.
 
 - Packages come from `conda-lock.yml`, pruned to what serving imports (Python, pandas, NumPy, scikit-learn, joblib, PyYAML, python-dotenv, W&B, FastAPI, Pydantic, Uvicorn); pytest, DVC and the notebook tools stay out.
-- `.dockerignore` is an allow-list: only the files the API reads reach the build. No data, tests, notebooks, logs, workflows or `.env`.
+- `.dockerignore` is an allow-list: only the files the API reads reach the build. No trip data, tests, notebooks, logs, workflows or `.env`. The one data file is the zone table (`data/reference/taxi_zones.csv`, 265 zones, 20 KB): every quote needs it for the zone distance, boroughs and airport flags.
 - The build fails if the API cannot import or the model cannot load in the image.
 - Runs as a regular user. Docker marks the container healthy only while `/health` answers 200 (`docker ps`).
 - Listens on `PORT` (8000 unless set; Render sets it). Release builds add `--build-arg MODEL_VERSION=trip_time_model:vN --build-arg GIT_COMMIT=<sha>`, which `/health` reports.
@@ -236,7 +236,7 @@ Rollback log (rehearsals and real rollbacks, newest first):
 
 | Date | From | Back to | Why |
 | --- | --- | --- | --- |
-| 2026-12-03 | 1.1.0 (`trip_time_model:v0`) | 1.0.1 (`trip_time_model:v1`) | Rehearsal. [Run 47045565635](https://github.com/samuelelizondor/ridequote-trip-time/actions/runs/47045565635): only `deploy` ran, Render redeployed the image `1.0.1` and the live smoke test passed in about a minute; `/health` showed `trip_time_model:v1` and commit `e4ea1b8`, and `prod` moved back to v1. Rolled forward with tag `v1.1.0` ([run 47046007933](https://github.com/samuelelizondor/ridequote-trip-time/actions/runs/47046007933)) and `prod` returned to v0 |
+| 2026-12-03 | `v1.1.0` (`trip_time_model:v0`) | `v1.0.1` (`trip_time_model:v1`) | Rehearsal. [Run 47045565635](https://github.com/samuelelizondor/ridequote-trip-time/actions/runs/47045565635): only `deploy` ran, Render redeployed the image `1.0.1` and the live smoke test passed in about a minute; `/health` showed `trip_time_model:v1` and commit `e4ea1b8`, and `prod` moved back to v1. Rolled forward with tag `v1.1.0` ([run 47046007933](https://github.com/samuelelizondor/ridequote-trip-time/actions/runs/47046007933)) and `prod` returned to v0 |
 
 To see a batch of prediction logs right away, send 20 bookings in one request: `curl -s -X POST https://ridequote-trip-time.onrender.com/predict -H "Content-Type: application/json" --data @scripts/monitoring_request.json`. Copy the response's `x-correlation-id` header (add `-i` to see it), then find it in W&B (job type `prediction-logs`, table `prediction_logs`) and in Render > Logs.
 
@@ -270,42 +270,53 @@ Application releases (Git tag, image tag) and model versions (W&B) are numbered 
 ### Structure
 
 ```text
-config.yaml        every setting: paths, cleaning rules, features, model, gates
-dvc.yaml           the pipeline as one DVC stage (paths read from config.yaml)
-dvc.lock           md5 of the data, code, settings and outputs of the last run
-.github/workflows/ci.yml  CI on every pull request: lint, dvc.lock check, pipeline, tests, image build
-.github/workflows/deploy.yml  release: guard, CI, image with the prod model, push to GHCR, deploy to Render; rollback by tag
-.github/workflows/release-guard.yml  a release tag must be on main
-environment.yml    packages, readable list (conda-lock.yml is generated from it)
-conda-lock.yml     exact packages per platform: laptop, Docker, CI
-Dockerfile         the API image: locked packages, serving code, one model
-.dockerignore      allow-list of the files the image may contain
-data/**/*.dvc      DVC pointers to the CSVs on DagsHub
-src/main.py        orchestrator: python -m src.main
-src/config.py      loads config.yaml
-src/logger.py      logging setup: terminal and log file, one format
-src/tracking.py    W&B: run, metrics, gate results, model registry, API prediction logs
-src/api.py         prediction API: GET /health, POST /predict (FastAPI)
-src/contract.py    booking inputs, checks and quote floor, shared by main.py and api.py
-src/registry.py    downloads the W&B model version with the alias prod
-scripts/sample_request.json  example /predict request (3 bookings; the smoke test sends it)
-scripts/monitoring_request.json  20 bookings: one request fills one batch of prediction logs
-scripts/fetch_prod_model.py  release step: alias prod -> one model version -> models/model.joblib
-scripts/smoke_test.py  checks a running API (local, Docker, Render): health, release commit and model, quotes
-src/load_data.py   reads the raw trips
-src/clean_data.py  cleaning rules and booking-time inputs
-src/validate.py    data checks: stops the run on bad data
-src/features.py    unfitted preprocessing recipe
-src/train.py       fits recipe and model (the only fit)
-src/evaluate.py    metrics for the quality gates
-src/infer.py       quotes new bookings
-src/utils.py       CSV and model read/write helpers
-tests/             one test file per module, the pipeline test, the image rules (test_docker.py), the release scripts and workflow rules; conftest.py turns W&B off
-.env.example       names of the W&B secrets and switches (copy to .env)
-.dvc/config.local.example  DagsHub login template for dvc pull (copy to .dvc/config.local)
-notebooks/         final_check_2024_03.ipynb (March, scored once)
-TEAM_BRIEF.md      team decisions and contracts
+.
+├── .github/workflows/
+│   ├── ci.yml               # every PR: lint, dvc.lock, pipeline, tests, image
+│   ├── deploy.yml           # release: guard, CI, image, Render; rollback by tag
+│   └── release-guard.yml    # a release tag must be on main
+├── config.yaml              # every setting: paths, cleaning, features, gates
+├── .env.example             # W&B secret and switch names (copy to .env)
+├── .dvc/config.local.example  # DagsHub login template (copy to config.local)
+├── environment.yml          # readable package list, source of the lock file
+├── conda-lock.yml           # exact packages per platform: laptop, CI, Docker
+├── Dockerfile               # API image: locked packages, serving code, model
+├── .dockerignore            # allow-list of the files the image may contain
+├── dvc.yaml / dvc.lock      # the pipeline as one DVC stage, md5 of each file
+├── data/                    # .dvc pointers in Git, CSVs on DagsHub (dvc pull)
+│   ├── raw/                 # January 2024 trips: train, validation, test
+│   ├── reference/           # taxi zone table (the API reads it too)
+│   ├── inference/           # February 2024 bookings, quoted as new ones
+│   ├── final_check/         # March 2024 trips, scored once
+│   └── processed/           # cleaned trips (generated)
+├── src/
+│   ├── main.py              # orchestrator: python -m src.main
+│   ├── config.py            # loads config.yaml
+│   ├── logger.py            # terminal and log file, one format
+│   ├── load_data.py         # reads the raw trips
+│   ├── clean_data.py        # cleaning rules, booking-time inputs
+│   ├── validate.py          # data checks: bad data stops the run
+│   ├── contract.py          # booking inputs and quote floor (pipeline and API)
+│   ├── features.py          # unfitted preprocessing recipe
+│   ├── train.py             # fits recipe and model (the only fit)
+│   ├── evaluate.py          # metrics for the quality gates
+│   ├── infer.py             # quotes new bookings
+│   ├── utils.py             # CSV and model read/write helpers
+│   ├── tracking.py          # W&B: runs, model registry, prediction logs
+│   ├── registry.py          # downloads the model version aliased prod
+│   └── api.py               # FastAPI: GET /health, POST /predict
+├── scripts/
+│   ├── fetch_prod_model.py  # release: prod -> one version -> model.joblib
+│   ├── smoke_test.py        # checks a running API: health, commit, quotes
+│   ├── sample_request.json  # 3 bookings (the smoke test sends them)
+│   └── monitoring_request.json  # 20 bookings: one batch of prediction logs
+├── notebooks/               # final_check_2024_03.ipynb (March, scored once)
+├── tests/                   # one file per module, plus pipeline, image,
+│                            # workflow and release-script rules; W&B off
+└── TEAM_BRIEF.md            # team decisions and contracts
 ```
+
+Generated and ignored by Git: the CSVs under `data/`, `models/model.joblib`, `reports/predictions.csv`, `logs/` and `wandb/`. Folders that hold generated files keep a `README.md` saying what goes there.
 
 ### Owners
 
