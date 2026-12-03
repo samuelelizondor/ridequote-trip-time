@@ -2,16 +2,19 @@
 
 GitHub only reports a broken workflow after it runs; these checks catch the quiet failures first:
 a renamed CI job that branch protection still waits for, a release that skips CI or the guard, or
-a release job whose W&B version drifted from conda-lock.yml.
+a release job whose wandb or dvc version drifted from conda-lock.yml, or that builds
+the image without pulling the DVC-tracked files it copies.
 """
 
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-LOCK = WORKFLOWS.parents[1] / "conda-lock.yml"
+ROOT = WORKFLOWS.parents[1]
+LOCK = ROOT / "conda-lock.yml"
 
 
 def _workflow(name: str) -> dict:
@@ -89,8 +92,8 @@ def test_unit_release_guard_requires_the_tag_on_main():
     assert "git merge-base --is-ancestor" in script and "origin/main" in script
 
 
-def test_unit_release_job_uses_the_locked_wandb_version(deploy):
-    """The release job installs wandb with pip: the same version conda-lock.yml pins for Linux."""
+def test_unit_release_job_uses_the_locked_tool_versions(deploy):
+    """The release job installs wandb and dvc with pip: the versions conda-lock.yml pins for Linux."""
     lock = yaml.safe_load(LOCK.read_text(encoding="utf-8"))
     locked = {
         package["name"]: package["version"]
@@ -98,4 +101,24 @@ def test_unit_release_job_uses_the_locked_wandb_version(deploy):
         if package["platform"] == "linux-64"
     }
     build = _steps_text(deploy["jobs"]["publish-image"])
-    assert f"wandb=={locked['wandb']}" in build
+    for tool in ("wandb", "dvc"):
+        assert f"{tool}=={locked[tool]}" in build, tool
+
+
+def test_unit_release_job_pulls_every_dvc_file_the_image_copies(deploy):
+    """A checkout has only the .dvc pointers: every DVC-tracked file the Dockerfile copies
+    (the zone table) must be pulled from DagsHub before the image is built, or the build fails.
+    """
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    copied = re.findall(r"^COPY (?!--from)(\S+)", dockerfile, flags=re.MULTILINE)
+    tracked = [source for source in copied if (ROOT / f"{source}.dvc").exists()]
+    assert tracked == ["data/reference/taxi_zones.csv"]
+
+    steps = deploy["jobs"]["publish-image"]["steps"]
+    build = next(
+        i for i, step in enumerate(steps) if "build-push-action" in step.get("uses", "")
+    )
+    before_build = "\n".join(str(step.get("run", "")) for step in steps[:build])
+    for source in tracked:
+        assert f"dvc pull {source}.dvc" in before_build, source
+    assert "secrets.DAGSHUB_TOKEN" in str(steps[:build])
