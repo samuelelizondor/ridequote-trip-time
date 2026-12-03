@@ -5,8 +5,8 @@ stages:
     deps:
     - path: config.yaml
       hash: md5
-      md5: 3f6e4544c9ff092c71071abea3fda507
-      size: 4893
+      md5: 058d1cac9642393ac75b77d44f1145e1
+      size: 4913
     - path: data/inference/new_bookings_2024_02.csv
       hash: md5
       md5: d8da9ab3caf1e107c5f2cc77e9f0f024
@@ -31,9 +31,9 @@ stages:
       size: 31773852
     - path: models/model.joblib
       hash: md5
-      md5: 39da6948888a76987f3554256efe63d6
-      size: 1932586
+      md5: c88b14afc2af5572348390485384e7ec
+      size: 1881738
     - path: reports/predictions.csv
       hash: md5
-      md5: 33e9f4bb9e952994360327ff7ebe7bed
-      size: 964524
+      md5: bf0d9b94222b405c4841cd2254cdae92
+      size: 964697
