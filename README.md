@@ -8,11 +8,11 @@ Evidence: our first model passed every check on a random split (bias -0.70 min).
 
 ### Context
 
-Client: RideQuote NYC (hypothetical), a ride-booking app for New York City yellow taxis. Business unit: Pricing and ETA product team.
+Client: RideQuote NYC (hypothetical), a ride-booking app for New York City yellow taxis. Business unit: Pricing and Quotes product team.
 
 Maturity: data MEDIUM (bookings and trips are logged daily, with no quality checks or versioning); tools LOW (quotes come from a zone-pair median table rebuilt by hand in SQL); processes and people LOW to MEDIUM (estimates; a small SQL and Python team, no models in production).
 
-Owner after delivery: the data platform team runs the prediction service and retraining. The Pricing and ETA product owner approves each release and owns the quote-accuracy KPI.
+Owner after delivery: the data platform team runs the prediction service and retraining. The Pricing and Quotes product owner approves each release and owns the quote-accuracy KPI.
 
 Target level: pipeline. Training is reproducible and tested, CI runs the tests and quality gates on every pull request, and the model is served through an API. Releases go through a reviewed pull request.
 
@@ -40,6 +40,8 @@ Rule: the model must make at least 10% fewer errors than today's lookup on every
 The bias range is asymmetric because short quotes make riders late. The ±3 min tolerance and the bias range are assumptions for the product owner to confirm. Limit: under 0.2 s per quote (about 24 ms measured).
 
 Current model (reproduced by the modular pipeline, `python -m src.main`): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass on the validation and test splits. Final check (March 2024, held back and scored once with the released model, `notebooks/final_check_2024_03.ipynb`): mae 3.79, on-time 57.6%, big misses 6.7%, bias -1.13. Two gates are not met: `bias` (limit -1.0) and `on_time_share` (57.7%). Quotes drifted short one month after validation, the risk listed below; nothing was retuned on this result.
+
+Releases: 1.0.0 ships a plain-mean baseline (the same gradient boosting with squared-error loss: validation mae 3.58, on-time 58.3%, big misses 5.5%, bias -0.93, all gates met); the quantile model above is the candidate for 1.1.0, promoted only because it beats the baseline on every validation metric. See the [Changelog](#changelog).
 
 ### Solution
 
@@ -86,22 +88,44 @@ Scales to: green taxis and for-hire vehicles, and other cities with zone-based t
 - Product owner to confirm the ±3 min tolerance, bias range and 10% rule
 - Pilot to confirm the break-even assumptions
 - Check performance on summer trips before the first summer
-- Not implemented in this project (production plan): the client pilot, lookup fallback when the model is down, rollback switch, monthly retraining, per-borough monitoring, range display and summer check
+- Not implemented in this project (production plan): the client pilot, lookup fallback when the model is down, monthly retraining, per-borough monitoring, range display and summer check
 
 ## 2. How to use
 
 RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by time, trains, checks the quality gates and quotes new bookings. The business case above explains why.
 
+### Live links
+
+| What | Link |
+| --- | --- |
+| Live API (Render): try it at `/docs` | added with release 1.0.0 |
+| Experiment tracking and model registry (W&B) | [wandb.ai/samuelelizondor-mlops/ridequote-trip-time](https://wandb.ai/samuelelizondor-mlops/ridequote-trip-time) |
+| Data versions (DagsHub) | [dagshub.com/samuelelizondor/ridequote-trip-time](https://dagshub.com/samuelelizondor/ridequote-trip-time) |
+| Releases and their images | [GitHub Releases](https://github.com/samuelelizondor/ridequote-trip-time/releases), [GHCR package](https://github.com/samuelelizondor/ridequote-trip-time/pkgs/container/ridequote-trip-time) |
+
 ### Install
 
 ```bash
-conda env create -f environment.yml
-conda activate ridequote-eta
+conda install -n base -c conda-forge conda-lock
+conda-lock install -n ridequote-trip-time conda-lock.yml
+conda activate ridequote-trip-time
+cp .env.example .env
 ```
+
+`conda-lock.yml` pins every package for Linux (Docker, CI, Render) and Apple Silicon Macs, so the laptop runs what the image runs. `environment.yml` is the readable list it is generated from; after changing it, regenerate the lock and commit both: `conda-lock lock -f environment.yml -p linux-64 -p linux-aarch64 -p osx-arm64`.
+
+Fill in `.env` with your W&B API key ([wandb.ai/authorize](https://wandb.ai/authorize)) and W&B username. `.env` is git-ignored. To run without W&B, set `WANDB_MODE=disabled` there instead.
 
 ### Data
 
-`data/` is git-ignored. Place the files at the paths set in `config.yaml`:
+The data lives on [DagsHub](https://dagshub.com/samuelelizondor/ridequote-trip-time), versioned with DVC. Git keeps only the small `.dvc` pointer files; the CSVs themselves are git-ignored. DagsHub's DVC storage asks for a login even to read: copy `.dvc/config.local.example` to `.dvc/config.local` and put your DagsHub username and token ([dagshub.com/user/settings/tokens](https://dagshub.com/user/settings/tokens)) in it. Git ignores `config.local`, so the token stays on your laptop. Then fetch the versions recorded in this commit:
+
+```bash
+cp .dvc/config.local.example .dvc/config.local
+dvc pull
+```
+
+This places the files at the paths set in `config.yaml`:
 
 - `data/raw/yellow_trips_2024_01.csv` (training trips)
 - `data/reference/taxi_zones.csv` (zone table)
@@ -111,10 +135,52 @@ conda activate ridequote-eta
 ### Run
 
 ```bash
-python -m src.main
+dvc repro
 ```
 
-Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data stops the run with exit code 1; gates that are not met are reported and the run finishes.
+`dvc repro` runs `python -m src.main` when the code, `config.yaml` or the data changed since `dvc.lock` was written, then updates `dvc.lock`; commit it with the change. `python -m src.main` still runs the pipeline directly.
+
+Writes `data/processed/clean.csv`, `models/model.joblib` and `reports/predictions.csv`, and logs every step to the terminal and `logs/pipeline.log`. Bad data, or any gate not met (the four validation gates or the test gate), stops the run with exit code 1. A blocked run logs "Release blocked" and saves no model and no quotes. `dvc repro` deletes the old outputs before it runs, so a blocked run leaves no model behind, and `dvc.lock` is not updated.
+
+Every run is tracked in the W&B project `ridequote-trip-time`: the settings, the Git commit, the raw data's md5 (from its `.dvc` pointer), validation and test metrics, and each gate's result. Only a run that meets every gate registers the model, as a new version of `trip_time_model` (v0, v1, ...). A blocked run shows as failed, with its metrics but no model. Tests always run with W&B off.
+
+### Serve
+
+```bash
+uvicorn src.api:app --reload
+```
+
+Open http://127.0.0.1:8000/docs to try it. Quote the sample bookings from another terminal:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" --data @scripts/sample_request.json
+```
+
+- `POST /predict`: a list of bookings (`trip_id`, `tpep_pickup_datetime`, `passenger_count` or null, `PULocationID`, `DOLocationID`), up to 1,000 per request. Each booking gets a `predicted_duration_min`, in request order, with the `model_version` that answered.
+- `GET /health`: 200 with the model version and the code's Git commit; 503 when no model is loaded.
+- 422: a missing, extra or mistyped field (the Pydantic contract), or a value the data checks refuse, such as an unknown zone or an unreadable pickup time.
+- No ML logic in the API: each booking is cleaned, validated and scored with the same functions and model as `python -m src.main`, so a live quote equals the batch quote of the same booking (tested).
+- The API serves `models/model.joblib` by default. With `MODEL_SOURCE=wandb` in `.env`, it serves the W&B version that carries the alias `prod` instead (`WANDB_MODEL_ALIAS` changes the alias).
+- Prediction logs: every quote is kept in memory with its booking, model version, correlation ID, time and latency. Once 20 are waiting (`api.log_batch_size` in `config.yaml`), they all go to W&B after the response, as the table `prediction_logs` in a run of job type `prediction-logs` (filter the project's runs by job type to see them). Stopping the API sends whatever is still waiting. Refused requests (422) log nothing.
+- Logging never blocks or breaks a quote: without `WANDB_API_KEY`, or with W&B unreachable, the batch is dropped with a warning in the log. With `WANDB_MODE=disabled`, nothing is sent. A crash loses the rows still waiting: this is monitoring, not an audit record.
+
+### Run in Docker
+
+The image holds the API, `config.yaml`, the zone table and one model, nothing else. Build it after `dvc pull` and `dvc repro` (it copies `models/model.joblib`):
+
+```bash
+docker build -t ridequote-api .
+docker run --rm -p 8000:8000 ridequote-api
+```
+
+Then call it with the same `curl` as above, or open http://127.0.0.1:8000/docs.
+
+- Packages come from `conda-lock.yml`, pruned to what serving imports (Python, pandas, NumPy, scikit-learn, joblib, PyYAML, python-dotenv, W&B, FastAPI, Pydantic, Uvicorn); pytest, DVC and the notebook tools stay out.
+- `.dockerignore` is an allow-list: only the files the API reads reach the build. No data, tests, notebooks, logs, workflows or `.env`.
+- The build fails if the API cannot import or the model cannot load in the image.
+- Runs as a regular user. Docker marks the container healthy only while `/health` answers 200 (`docker ps`).
+- Listens on `PORT` (8000 unless set; Render sets it). Release builds add `--build-arg MODEL_VERSION=trip_time_model:vN --build-arg GIT_COMMIT=<sha>`, which `/health` reports.
+- No secrets are baked in: to send prediction logs to W&B, pass your key at run time with `docker run --rm --env-file .env -p 8000:8000 ridequote-api`. Without it, the API still quotes and logs a warning per batch.
 
 ### Test
 
@@ -123,12 +189,90 @@ pytest --cov=src --cov-branch
 flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
 ```
 
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request to `dev` or `main` and on every push to `main`. `dev` and `main` accept a merge only when both checks pass:
+
+- `lint`: the flake8 command above, in seconds.
+- `test-and-build`: rebuilds the environment from `conda-lock.yml`, pulls the data with DVC, stops if `dvc.lock` no longer matches the code, settings or data (run `dvc repro` and commit `dvc.lock`), runs `dvc repro` with W&B off (every quality gate), runs the tests with at least 90 % branch coverage, and builds the Docker image.
+
+Each run's Summary shows the gate results; its artifact keeps `logs/pipeline.log`, `reports/predictions.csv`, `coverage.xml` and `dvc.lock` for 30 days. The model CI trains is only evidence that the pipeline still reproduces: it is never uploaded or deployed. CI reads the data with a DagsHub token, set once per repository:
+
+```bash
+gh secret set DAGSHUB_TOKEN
+gh variable set DAGSHUB_USER --body samuelelizondor
+```
+
+CI's `dvc repro` reproduces the quotes (`reports/predictions.csv`) and every gate number exactly. `clean.csv` and `model.joblib` differ from the laptop's by a few bytes: Linux and macOS compute the zone distance (`np.hypot`) with a last-digit difference for about 15% of zone pairs, and the boosting sums in a different order. The stale-`dvc.lock` check compares inputs (code, settings, data), so it is not affected.
+
+### Release and deploy
+
+A person decides **what** ships (moves the W&B alias `prod` to a gated model version) and **when** (publishes a GitHub release from `main`). Publishing starts `.github/workflows/deploy.yml` ("CD - Deploy to Render"):
+
+1. `guard` (`release-guard.yml`): the release tag must be on `main`, so only reviewed, checked code ships.
+2. `ci`: the full CI again, on the tagged commit.
+3. `publish-image`: `scripts/fetch_prod_model.py` downloads the version `prod` points to (for example `trip_time_model:v1`; never the model CI trained), the image is built with it, labelled with the model version and commit, smoke-tested as a container (`scripts/smoke_test.py`: `/health` on the release commit and model, three quotes), and only then pushed to GHCR as `1.0.0`, `1.0`, `latest` and `sha-abc1234`.
+4. `deploy`: Render's deploy hook runs that exact image; the smoke test then waits (up to 20 minutes: free services sleep) until the live `/health` reports the release commit and model, and quotes the sample bookings.
+
+**One-time setup**
+
+1. Secrets and variables, besides CI's: `gh secret set WANDB_API_KEY`, `gh variable set WANDB_ENTITY --body samuelelizondor-mlops`.
+2. Publish the first release (below). Its `deploy` job stops at "Check required deploy settings": expected, the Render service does not exist yet. The image is already on GHCR.
+3. Make the package public: GitHub profile > Packages > `ridequote-trip-time` > Package settings > Change visibility > Public (Render then pulls it without a password).
+4. Render > New > Web Service > Existing Image: `ghcr.io/samuelelizondor/ridequote-trip-time:1.0.0`, Free plan, Health Check Path `/health`, environment variables `WANDB_API_KEY` and `WANDB_ENTITY` (only for the prediction logs: the model is already inside the image). Turn Auto-Deploy off if offered and copy the Deploy Hook URL (it works like a password).
+5. `gh secret set RENDER_DEPLOY_HOOK_URL` (paste the hook) and `gh variable set RENDER_SERVICE_URL --body https://<service>.onrender.com`, then rerun the release's failed jobs: `deploy` goes green.
+
+**How to release**
+
+1. Merge `dev` into `main` through a pull request (both checks green), and wait for the CI run on `main`.
+2. In W&B > Artifacts > `trip_time_model`, move the alias `prod` to the gated version to ship, after comparing its validation metrics with the live one's.
+3. Add a row to the [Changelog](#changelog) (on `dev`, before step 1).
+4. GitHub > Releases > Draft a new release > new tag `vX.Y.Z` on `main` > Publish release. A draft or a bare tag starts nothing; published tags are never moved or reused.
+5. Watch Actions > "CD - Deploy to Render". When it is green, `/health` shows the new `git_commit` and `model_version`.
+
+**Rollback**: Actions > "CD - Deploy to Render" > Run workflow > branch `main`, tag of the release to go back to (for example `v1.0.0`). `guard`, `ci` and `publish-image` are skipped: Render redeploys the existing image `ghcr.io/samuelelizondor/ridequote-trip-time:1.0.0`, so code and model go back together and nothing is rebuilt, then the live smoke test runs. Afterwards move `prod` back to the version that release serves (its `/health` shows it), so the next release does not ship the rolled-back model again. To roll forward, run the workflow again with the newer tag.
+
+Rollback log (rehearsals and real rollbacks, newest first):
+
+| Date | From | Back to | Why |
+| --- | --- | --- | --- |
+| (none yet) | | | |
+
+To see a batch of prediction logs right away, send 20 bookings in one request: `curl -s -X POST https://<service>.onrender.com/predict -H "Content-Type: application/json" --data @scripts/monitoring_request.json`. Copy the response's `x-correlation-id` header (add `-i` to see it), then find it in W&B (job type `prediction-logs`, table `prediction_logs`) and in Render > Logs.
+
+### Changelog
+
+Application releases (Git tag, image tag) and model versions (W&B) are numbered separately: the table links them.
+
+| Release | Date | Model (W&B) | W&B run | Validation (mae, on-time, big misses, bias) | Change |
+| --- | --- | --- | --- | --- | --- |
+| 1.0.0 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | First release: plain-mean baseline (`loss: squared_error`) |
+
 ### Structure
 
 ```text
 config.yaml        every setting: paths, cleaning rules, features, model, gates
+dvc.yaml           the pipeline as one DVC stage (paths read from config.yaml)
+dvc.lock           md5 of the data, code, settings and outputs of the last run
+.github/workflows/ci.yml  CI on every pull request: lint, dvc.lock check, pipeline, tests, image build
+.github/workflows/deploy.yml  release: guard, CI, image with the prod model, push to GHCR, deploy to Render; rollback by tag
+.github/workflows/release-guard.yml  a release tag must be on main
+environment.yml    packages, readable list (conda-lock.yml is generated from it)
+conda-lock.yml     exact packages per platform: laptop, Docker, CI
+Dockerfile         the API image: locked packages, serving code, one model
+.dockerignore      allow-list of the files the image may contain
+data/**/*.dvc      DVC pointers to the CSVs on DagsHub
 src/main.py        orchestrator: python -m src.main
 src/config.py      loads config.yaml
+src/logger.py      logging setup: terminal and log file, one format
+src/tracking.py    W&B: run, metrics, gate results, model registry, API prediction logs
+src/api.py         prediction API: GET /health, POST /predict (FastAPI)
+src/contract.py    booking inputs, checks and quote floor, shared by main.py and api.py
+src/registry.py    downloads the W&B model version with the alias prod
+scripts/sample_request.json  example /predict request (3 bookings; the smoke test sends it)
+scripts/monitoring_request.json  20 bookings: one request fills one batch of prediction logs
+scripts/fetch_prod_model.py  release step: alias prod -> one model version -> models/model.joblib
+scripts/smoke_test.py  checks a running API (local, Docker, Render): health, release commit and model, quotes
 src/load_data.py   reads the raw trips
 src/clean_data.py  cleaning rules and booking-time inputs
 src/validate.py    data checks: stops the run on bad data
@@ -137,7 +281,9 @@ src/train.py       fits recipe and model (the only fit)
 src/evaluate.py    metrics for the quality gates
 src/infer.py       quotes new bookings
 src/utils.py       CSV and model read/write helpers
-tests/             one test file per module, plus the pipeline test
+tests/             one test file per module, the pipeline test, the image rules (test_docker.py), the release scripts and workflow rules; conftest.py turns W&B off
+.env.example       names of the W&B secrets and switches (copy to .env)
+.dvc/config.local.example  DagsHub login template for dvc pull (copy to .dvc/config.local)
 notebooks/         final_check_2024_03.ipynb (March, scored once)
 TEAM_BRIEF.md      team decisions and contracts
 ```
@@ -151,6 +297,6 @@ This project was developed collaboratively by the team. Each team member owned t
 - **Samuel Elizondo Ramírez (@samuelelizondor):** team setup, `config.py`, `main.py`, and pipeline test
 - **Aryo Wicaksono (@aryoar):** `utils.py`, `load_data.py`
 - **Jeevan Sreekumar (@jeevansree):** `clean_data.py`
-- **Marc Mansour (@MarcMansour02):** `validate.py`
-- **Rebeca Soriano Abejón (@rebecasorianoo):** `features.py`, `train.py`
+- **Rebeca Soriano Abejón (@rebecasorianoo):** `validate.py`
+- **Marc Mansour (@MarcMansour02):** `features.py`, `train.py`
 - **Rafael Sastre Perelló (@rsastreper):** `evaluate.py`, `infer.py`

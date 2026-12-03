@@ -1,0 +1,24 @@
+{
+  "bookings": [
+    {"trip_id": "2024-02-0000806", "tpep_pickup_datetime": "2024-02-13 10:25:37", "passenger_count": 3.0, "PULocationID": 161, "DOLocationID": 186},
+    {"trip_id": "2024-02-0000907", "tpep_pickup_datetime": "2024-02-15 15:38:35", "passenger_count": 1.0, "PULocationID": 237, "DOLocationID": 142},
+    {"trip_id": "2024-02-0000929", "tpep_pickup_datetime": "2024-02-13 14:21:29", "passenger_count": 4.0, "PULocationID": 141, "DOLocationID": 263},
+    {"trip_id": "2024-02-0002884", "tpep_pickup_datetime": "2024-02-01 09:05:44", "passenger_count": 1.0, "PULocationID": 186, "DOLocationID": 246},
+    {"trip_id": "2024-02-0003635", "tpep_pickup_datetime": "2024-02-13 19:00:57", "passenger_count": 1.0, "PULocationID": 237, "DOLocationID": 43},
+    {"trip_id": "2024-02-0004308", "tpep_pickup_datetime": "2024-02-09 19:46:50", "passenger_count": null, "PULocationID": 142, "DOLocationID": 48},
+    {"trip_id": "2024-02-0005879", "tpep_pickup_datetime": "2024-02-14 11:33:18", "passenger_count": 1.0, "PULocationID": 24, "DOLocationID": 151},
+    {"trip_id": "2024-02-0005912", "tpep_pickup_datetime": "2024-02-13 07:20:35", "passenger_count": 2.0, "PULocationID": 163, "DOLocationID": 138},
+    {"trip_id": "2024-02-0005915", "tpep_pickup_datetime": "2024-02-13 06:40:10", "passenger_count": null, "PULocationID": 239, "DOLocationID": 68},
+    {"trip_id": "2024-02-0008646", "tpep_pickup_datetime": "2024-02-07 14:08:10", "passenger_count": 1.0, "PULocationID": 68, "DOLocationID": 100},
+    {"trip_id": "2024-02-0010056", "tpep_pickup_datetime": "2024-02-07 11:39:09", "passenger_count": null, "PULocationID": 140, "DOLocationID": 162},
+    {"trip_id": "2024-02-0010632", "tpep_pickup_datetime": "2024-02-22 13:22:12", "passenger_count": 1.0, "PULocationID": 188, "DOLocationID": 140},
+    {"trip_id": "2024-02-0012094", "tpep_pickup_datetime": "2024-02-16 14:06:37", "passenger_count": 1.0, "PULocationID": 249, "DOLocationID": 107},
+    {"trip_id": "2024-02-0012684", "tpep_pickup_datetime": "2024-02-27 06:48:29", "passenger_count": 1.0, "PULocationID": 142, "DOLocationID": 234},
+    {"trip_id": "2024-02-0013739", "tpep_pickup_datetime": "2024-02-02 09:13:22", "passenger_count": 1.0, "PULocationID": 70, "DOLocationID": 238},
+    {"trip_id": "2024-02-0013907", "tpep_pickup_datetime": "2024-02-14 13:09:12", "passenger_count": 1.0, "PULocationID": 79, "DOLocationID": 233},
+    {"trip_id": "2024-02-0014544", "tpep_pickup_datetime": "2024-02-22 19:27:11", "passenger_count": 1.0, "PULocationID": 138, "DOLocationID": 256},
+    {"trip_id": "2024-02-0014671", "tpep_pickup_datetime": "2024-02-19 10:44:22", "passenger_count": 1.0, "PULocationID": 138, "DOLocationID": 151},
+    {"trip_id": "2024-02-0017744", "tpep_pickup_datetime": "2024-02-06 06:31:29", "passenger_count": 1.0, "PULocationID": 132, "DOLocationID": 76},
+    {"trip_id": "2024-02-0018340", "tpep_pickup_datetime": "2024-02-15 00:24:18", "passenger_count": 1.0, "PULocationID": 151, "DOLocationID": 239}
+  ]
+}

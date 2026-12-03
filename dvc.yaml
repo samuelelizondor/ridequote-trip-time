@@ -1,0 +1,26 @@
+# dvc.yaml  [The pipeline as one DVC stage]
+# -------------------------------------------------------------------
+# Purpose   dvc repro reruns python -m src.main only when code, settings or data changed
+# Paths     read from config.yaml (vars), so each path is written once
+# Lock      dvc.lock records the md5 of every input and output: commit it after every dvc repro
+# Data      the CSVs live on DagsHub; run dvc pull before dvc repro
+vars:
+  - config.yaml:paths
+
+stages:
+  pipeline:
+    cmd: python -m src.main
+    deps:
+      - src
+      - config.yaml
+      - ${paths.raw_data}
+      - ${paths.zone_table}
+      - ${paths.inference_data}
+    outs:
+      # cache: false: Git ignores these files and DVC records only their md5
+      - ${paths.processed_data}:
+          cache: false
+      - ${paths.model}:
+          cache: false
+      - ${paths.predictions}:
+          cache: false

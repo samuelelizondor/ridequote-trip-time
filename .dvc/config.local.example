@@ -1,0 +1,7 @@
+# .dvc/config.local.example  [DagsHub login for dvc pull and dvc push, no real values]
+# Copy to .dvc/config.local (git-ignored) and replace both placeholders in an editor.
+# Token: https://dagshub.com/user/settings/tokens. Never put real values in .dvc/config or this file.
+['remote "dagshub"']
+    auth = basic
+    user = YOUR_DAGSHUB_USERNAME
+    password = YOUR_DAGSHUB_TOKEN

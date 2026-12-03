@@ -1,0 +1,5 @@
+outs:
+- md5: d8da9ab3caf1e107c5f2cc77e9f0f024
+  size: 948947
+  hash: md5
+  path: new_bookings_2024_02.csv

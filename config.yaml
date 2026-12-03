@@ -106,8 +106,10 @@ recipe:
 
 model:
   model_type: hist_gradient_boosting
-  loss: quantile
-  quantile: 0.58
+  # Release 1.0.0, baseline: squared_error, the plain mean trip time
+  # Candidate: quantile, aimed slightly above the median because short quotes make riders late
+  loss: squared_error
+  quantile: 0.58  # used only when loss is quantile
   max_iter: 300
   learning_rate: 0.1
 
@@ -130,10 +132,28 @@ test_gate:
   max_test_to_val_mae: 1.05
 
 output:
-  prediction_column: eta_minutes
+  prediction_column: predicted_duration_min
   decimals: 1
   context_columns: [tpep_pickup_datetime, PULocationID, DOLocationID]
 
 logging:
   level: INFO
   format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+
+# W&B experiment tracking and model registry: names only. The API key, entity and mode come
+# from .env (see .env.example); WANDB_MODE=disabled turns tracking off (tests, CI)
+wandb:
+  enabled: true
+  project: ridequote-trip-time
+  job_type: training-pipeline
+  # Readable W&B run: a number, the model, its role; change both with the model settings above
+  run_name: 01-hgb-mean-baseline
+  tags: [baseline, hist-gradient-boosting, squared-error]
+  model_name: trip_time_model  # registry name: each gated run adds a version (v0, v1, ...)
+  prediction_job_type: prediction-logs  # the API's prediction batches, apart from training runs
+  prediction_table: prediction_logs  # W&B table holding one row per quoted booking
+
+# Prediction API (src/api.py): where the model comes from is set in .env (MODEL_SOURCE)
+api:
+  max_bookings_per_request: 1000  # larger requests get 422; batch jobs use python -m src.main
+  log_batch_size: 20  # quotes kept in memory, then sent to W&B together (the rest at shutdown)

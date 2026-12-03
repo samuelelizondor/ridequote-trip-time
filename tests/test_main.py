@@ -108,30 +108,146 @@ def test_unit_quality_gates_report_met_not_met_and_not_set():
         check_quality_gates(metrics, unknown_comparison)
 
 
+def _loosen_gates(monkeypatch, max_test_to_val_mae: float = 1e9) -> None:
+    """Tiny data cannot meet the real gates: swap in gates it passes, keep the real gate logic."""
+    loose = [{"metric_key": "mae", "comparison": "<=", "threshold": 1e9}]
+    monkeypatch.setitem(pipeline.SETTINGS, "quality_gates", loose)
+    monkeypatch.setitem(
+        pipeline.SETTINGS, "test_gate", {"max_test_to_val_mae": max_test_to_val_mae}
+    )
+
+
+def _assert_release_blocked(stopped, caplog, paths: dict) -> None:
+    """Exit 1, one 'Release blocked' error, processed data kept, no model and no quotes saved."""
+    assert stopped.value.code == 1
+    assert any(
+        record.levelname == "ERROR" and "Release blocked" in record.getMessage()
+        for record in caplog.records
+    )
+    assert paths["processed_data"].is_file()
+    assert not paths["model"].exists()
+    assert not paths["predictions"].exists()
+
+
 def test_integration_main_runs_end_to_end_on_tiny_data(tmp_path, monkeypatch, caplog):
-    """main() writes processed data, model and predictions; one quote per booking, ID first."""
+    """Gates met: main() writes processed data, model and predictions; one quote per booking."""
     from src.utils import load_model
 
     bookings = _write_inputs(tmp_path)
     monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    _loosen_gates(monkeypatch)
 
     pipeline.main()
 
     settings = pipeline.SETTINGS
     paths = {key: tmp_path / value for key, value in settings["paths"].items()}
     id_column = settings["problem"]["id_column"]
-    eta_column = settings["output"]["prediction_column"]
+    prediction_column = settings["output"]["prediction_column"]
     assert paths["processed_data"].is_file()
     predictions = pd.read_csv(paths["predictions"])
     assert len(predictions) == len(bookings)
     assert predictions.columns[0] == id_column
-    assert predictions.columns[-1] == eta_column
+    assert predictions.columns[-1] == prediction_column
     assert list(predictions[id_column]) == list(bookings["trip_id"])
-    assert predictions[eta_column].min() >= settings["cleaning"]["min_minutes"]
+    assert predictions[prediction_column].min() >= settings["cleaning"]["min_minutes"]
     assert hasattr(load_model(paths["model"]), "predict")
     log_text = paths["log_file"].read_text(encoding="utf-8")
     assert " | INFO | src.utils | Loading CSV: " in log_text
-    assert "not for release" in caplog.text
+    assert "Release approved" in caplog.text
+
+
+def test_integration_main_blocks_release_when_a_validation_gate_fails(
+    tmp_path, monkeypatch, caplog
+):
+    """Real gates on tiny data are not met: exit 1 before save_model, so no model and no quotes."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    paths = {key: tmp_path / value for key, value in pipeline.SETTINGS["paths"].items()}
+    _assert_release_blocked(stopped, caplog, paths)
+    assert "Validation gates: NOT met" in caplog.text
+
+
+def test_integration_main_blocks_release_when_the_test_gate_fails(
+    tmp_path, monkeypatch, caplog
+):
+    """Validation gates met but test mae above the limit: the test gate alone blocks the release."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    _loosen_gates(monkeypatch, max_test_to_val_mae=0.0)
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    paths = {key: tmp_path / value for key, value in pipeline.SETTINGS["paths"].items()}
+    _assert_release_blocked(stopped, caplog, paths)
+    assert "Validation gates: all met" in caplog.text
+    assert "Test gate: NOT met" in caplog.text
+
+
+def test_integration_main_tracks_the_run_and_registers_a_gated_model(
+    tmp_path, monkeypatch, fake_wandb
+):
+    """Gates met: W&B gets every metric and gate result, one model version, and exit code 0."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    _loosen_gates(monkeypatch)
+
+    pipeline.main()
+
+    settings = pipeline.SETTINGS
+    logged = fake_wandb.logged
+    assert {"val/mae", "val/bias", "test/mae", "gates/test_to_val_mae"} <= set(logged)
+    assert logged["gates/mae"] == 1.0 and logged["gates/test"] == 1.0
+    assert set(fake_wandb.init_kwargs["config"]["lineage"]) == {
+        "git_commit",
+        "raw_data_md5",
+    }
+    (artifact,) = fake_wandb.artifacts
+    assert artifact.name == settings["wandb"]["model_name"]
+    assert artifact.files == [str(tmp_path / settings["paths"]["model"])]
+    assert artifact.metadata == fake_wandb.init_kwargs["config"]["lineage"]
+    assert fake_wandb.exit_code == 0
+
+
+def test_integration_main_tracks_a_blocked_run_as_failed_with_no_model(
+    tmp_path, monkeypatch, fake_wandb
+):
+    """Real gates on tiny data are not met: the gate results reach W&B, no model, exit code 1."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit):
+        pipeline.main()
+
+    gate_results = {
+        key: value
+        for key, value in fake_wandb.logged.items()
+        if key.startswith("gates/")
+    }
+    assert 0.0 in gate_results.values()
+    assert not fake_wandb.artifacts
+    assert fake_wandb.exit_code == 1
+
+
+def test_integration_main_exits_1_when_tracking_is_on_without_a_key(
+    tmp_path, monkeypatch, fake_wandb, caplog
+):
+    """W&B online but no WANDB_API_KEY: one 'Pipeline stopped' error before any training, exit 1."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    monkeypatch.delenv("WANDB_API_KEY")
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    assert stopped.value.code == 1
+    assert "WANDB_API_KEY is not set" in caplog.text
+    assert not (tmp_path / pipeline.SETTINGS["paths"]["processed_data"]).exists()
+    assert fake_wandb.exit_code is None
 
 
 def test_integration_main_exits_1_when_zone_table_is_missing(
@@ -151,6 +267,41 @@ def test_integration_main_exits_1_when_zone_table_is_missing(
         for record in caplog.records
     )
     assert not (tmp_path / pipeline.SETTINGS["paths"]["model"]).exists()
+
+
+def test_unit_validation_arguments_list_numeric_columns():
+    """Validation gets the numeric feature group plus both zone IDs, in training and inference."""
+    settings = pipeline.SETTINGS
+    zones = settings["cleaning"]["columns"]
+    expected = settings["features"]["numeric"] + [
+        zones["pickup_zone"],
+        zones["dropoff_zone"],
+    ]
+
+    for training in (True, False):
+        arguments = pipeline._validation_arguments(training)
+        assert arguments["numeric_columns"] == expected
+
+
+def test_integration_main_exits_1_when_validation_gets_no_table(
+    tmp_path, monkeypatch, caplog
+):
+    """A step that hands validation no table stops the run cleanly: logged error, exit 1."""
+    _write_inputs(tmp_path)
+    monkeypatch.setattr(pipeline, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        pipeline.clean_data, "clean_dataframe", lambda *args, **kwargs: None
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        pipeline.main()
+
+    assert stopped.value.code == 1
+    assert any(
+        record.levelname == "ERROR"
+        and "needs a pandas DataFrame" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_integration_entry_point_calls_main_and_exits_1_without_data(

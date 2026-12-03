@@ -78,3 +78,15 @@ def test_integration_saved_and_reloaded_model_scores_every_booking(tmp_path):
     assert list(scored.index) == [5, 1, 30]
     expected = np.maximum(model.predict(bookings), 1.0)
     np.testing.assert_allclose(scored["prediction"], expected)
+
+
+def test_unit_bad_inputs_or_models_raise_type_error():
+    """Only a DataFrame is scored, and only by a model with predict(); anything else: TypeError."""
+    bookings = _make_bookings()
+    regressor = DummyRegressor(strategy="constant", constant=5.0).fit(
+        bookings, [5.0] * 3
+    )
+    with pytest.raises(TypeError, match="pandas DataFrame"):
+        run_inference(regressor, bookings.to_numpy())
+    with pytest.raises(TypeError, match="predict"):
+        run_inference(object(), bookings)

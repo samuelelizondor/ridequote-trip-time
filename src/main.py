@@ -1,9 +1,11 @@
 """Orchestrator: run the whole pipeline with one command, python -m src.main.
 
-Inputs: config.yaml (read through src/config.py); raw trips, zone table, bookings.
-Outputs: data/processed/clean.csv, models/model.joblib, reports/predictions.csv.
-Flow: load, clean, validate, split by time, train, evaluate and gate on validation, test audit,
-save the model, then clean, validate and quote the new bookings.
+Inputs: config.yaml (read through src/config.py); .env (W&B key, entity, mode); raw trips,
+zone table, bookings.
+Outputs: data/processed/clean.csv, models/model.joblib, reports/predictions.csv; one W&B run
+with metrics and gate results, and a registered model version when every gate is met.
+Flow: load, clean, validate, split by time, train, check the validation gates and the test gate;
+only if every gate is met: save the model, then clean, validate and quote the new bookings.
 Why: one entry point; main.py only calls other modules and owns the order and the split.
 """
 
@@ -11,19 +13,23 @@ import logging
 from pathlib import Path
 
 import pandas as pd
+from dotenv import load_dotenv
 from sklearn.model_selection import train_test_split
 
 from src import (
     clean_data,
     config,
+    contract,
     evaluate,
     features,
     infer,
     load_data,
+    tracking,
     train,
     utils,
     validate,
 )
+from src.logger import configure_logging
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -42,9 +48,14 @@ CONFIG_SECTIONS = (
     "test_gate",
     "output",
     "logging",
+    "wandb",
 )
 # Every setting lives in config.yaml; the paths inside it are resolved at run time.
 SETTINGS = config.load_config(config.CONFIG_PATH, required_sections=CONFIG_SECTIONS)
+
+
+class ReleaseBlockedError(Exception):
+    """A quality gate or the test gate is not met: the run stops before the model is saved."""
 
 
 def _path(key: str) -> Path:
@@ -53,56 +64,13 @@ def _path(key: str) -> Path:
 
 
 def _feature_columns() -> list[str]:
-    """All model inputs, in group order: numeric, categorical, target-encoded."""
-    groups = SETTINGS["features"]
-    return groups["numeric"] + groups["categorical"] + groups["target_encoded"]
-
-
-def configure_logging() -> None:
-    """Configure logging once per run: terminal and log file, one format, level from SETTINGS.
-
-    Replaces only the handlers it added before, so a second call never duplicates lines
-    and pytest's own capture handler stays in place.
-    """
-    root = logging.getLogger()
-    names = ("pipeline-terminal", "pipeline-file")
-    for handler in [old for old in root.handlers if old.get_name() in names]:
-        root.removeHandler(handler)
-        handler.close()
-    log_path = _path("log_file")
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter(SETTINGS["logging"]["format"])
-    handlers = (
-        logging.StreamHandler(),
-        logging.FileHandler(log_path, encoding="utf-8"),
-    )
-    for name, handler in zip(names, handlers):
-        handler.set_name(name)
-        handler.setFormatter(formatter)
-        root.addHandler(handler)
-    root.setLevel(SETTINGS["logging"]["level"])
+    """All model inputs, in group order (src/contract.py, shared with the API)."""
+    return contract.feature_columns(SETTINGS)
 
 
 def _validation_arguments(training: bool) -> dict:
-    """Arguments for validate_dataframe; each column name and range comes from SETTINGS once."""
-    problem, cleaning = SETTINGS["problem"], SETTINGS["cleaning"]
-    feature_columns = _feature_columns()
-    target = problem["target_column"] if training else None
-    contract = [problem["id_column"], problem["time_column"]] + (
-        [target] if training else []
-    )
-    zones = cleaning["columns"]
-    return {
-        "required_columns": feature_columns,
-        "target_column": target,
-        "non_negative_columns": SETTINGS["validation"]["non_negative_columns"],
-        "valid_zone_range": SETTINGS["validation"]["valid_zone_range"],
-        "target_range": (
-            [cleaning["min_minutes"], cleaning["max_minutes"]] if training else None
-        ),
-        "allowed_columns": contract + feature_columns,
-        "zone_columns": [zones["pickup_zone"], zones["dropoff_zone"]],
-    }
+    """Arguments for validate_dataframe (src/contract.py, shared with the API)."""
+    return contract.validation_arguments(SETTINGS, training)
 
 
 def split_data(
@@ -156,7 +124,14 @@ def split_data(
 
 
 def check_quality_gate(metrics: dict[str, float], gate: dict) -> str:
-    """Return "met", "not met" or "not set" for one gate; a missing threshold never passes."""
+    """Compare one validation metric with its release gate.
+
+    Inputs: metrics, {metric_key: value} from evaluate_model; gate, one SETTINGS["quality_gates"]
+    entry with metric_key, comparison (">=", "<=" or "between") and threshold.
+    Outputs: "met", "not met" or "not set" (threshold is None); ValueError if the metric is
+    missing or the comparison is unknown.
+    Why: the release rule lives in config.yaml; a missing threshold never counts as a pass.
+    """
     key, comparison, threshold = (
         gate["metric_key"],
         gate["comparison"],
@@ -178,7 +153,12 @@ def check_quality_gate(metrics: dict[str, float], gate: dict) -> str:
 
 
 def check_quality_gates(metrics: dict[str, float], gates: list[dict]) -> dict[str, str]:
-    """Check every gate; returns {metric_key: "met" | "not met" | "not set"}."""
+    """Check every release gate against the validation metrics.
+
+    Inputs: metrics, {metric_key: value} from evaluate_model; gates, SETTINGS["quality_gates"].
+    Outputs: {metric_key: "met" | "not met" | "not set"}, one entry per gate.
+    Why: main.py reports every gate by name, so a failed gate is never hidden.
+    """
     return {gate["metric_key"]: check_quality_gate(metrics, gate) for gate in gates}
 
 
@@ -233,28 +213,38 @@ def _fit_model(x_train: pd.DataFrame, y_train: pd.Series):
     )
 
 
-def _report_gates(model, splits: tuple) -> None:
-    """Gates on validation (met / NOT met, never hidden), then the test audit, reported only."""
+def _check_release_gates(model, splits: tuple, wb_run=None) -> bool:
+    """Log every gate, validation then test (met / NOT met, never hidden); True if all met."""
     _, x_val, x_test, _, y_val, y_test = splits
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
     val_metrics = evaluate.evaluate_model(model, x_val, y_val, problem_type, **business)
     status = check_quality_gates(val_metrics, SETTINGS["quality_gates"])
+    tracking.log_metrics(wb_run, val_metrics, "val")
+    tracking.log_metrics(
+        wb_run, {key: result == "met" for key, result in status.items()}, "gates"
+    )
     for key, result in status.items():
-        level = logging.INFO if result == "met" else logging.WARNING
-        logger.log(level, "Gate %s: %.3f -> %s", key, val_metrics[key], result.upper())
+        logger.log(
+            logging.INFO if result == "met" else logging.WARNING,
+            "Gate %s: %.3f -> %s",
+            key,
+            val_metrics[key],
+            result.upper(),
+        )
     all_met = all(result == "met" for result in status.values())
     logger.log(
         logging.INFO if all_met else logging.WARNING,
         "Validation gates: %s",
-        "all met" if all_met else "NOT met: not for release",
+        "all met" if all_met else "NOT met",
     )
-    _report_test_audit(model, x_test, y_test, val_metrics["mae"])
+    test_met = _check_test_gate(model, x_test, y_test, val_metrics["mae"], wb_run)
+    return all_met and test_met
 
 
-def _report_test_audit(
-    model, x_test: pd.DataFrame, y_test: pd.Series, val_mae: float
-) -> None:
-    """Test audit, reported only: test mae must stay within the agreed ratio of validation mae."""
+def _check_test_gate(
+    model, x_test: pd.DataFrame, y_test: pd.Series, val_mae: float, wb_run=None
+) -> bool:
+    """Test gate: test mae must stay within the agreed ratio of validation mae; True if met."""
     problem_type, business = SETTINGS["problem"]["problem_type"], SETTINGS["business"]
     test_metrics = evaluate.evaluate_model(
         model, x_test, y_test, problem_type, **business
@@ -262,13 +252,16 @@ def _report_test_audit(
     ratio = test_metrics["mae"] / val_mae
     limit = SETTINGS["test_gate"]["max_test_to_val_mae"]
     met = ratio <= limit
+    tracking.log_metrics(wb_run, test_metrics, "test")
+    tracking.log_metrics(wb_run, {"test_to_val_mae": ratio, "test": met}, "gates")
     logger.log(
         logging.INFO if met else logging.WARNING,
-        "Test audit (reported only): test/validation mae %.2f, limit %s: %s",
+        "Test gate: %s (test/validation mae %.2f, limit %s)",
+        "met" if met else "NOT met",
         ratio,
         limit,
-        "met" if met else "NOT met",
     )
+    return met
 
 
 def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
@@ -279,10 +272,10 @@ def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
         bookings, zone_table=zone_table, rules=SETTINGS["cleaning"]
     )
     validate.validate_dataframe(cleaned, **_validation_arguments(training=False))
-    regression = problem["problem_type"] == "regression"
-    floor = SETTINGS["cleaning"]["min_minutes"] if regression else None
     scored = infer.run_inference(
-        model, cleaned[_feature_columns()], min_prediction=floor
+        model,
+        cleaned[_feature_columns()],
+        min_prediction=contract.prediction_floor(SETTINGS),
     )
     quotes = cleaned[[problem["id_column"]] + output["context_columns"]].copy()
     quotes[output["prediction_column"]] = scored["prediction"].round(output["decimals"])
@@ -290,29 +283,66 @@ def _quote_bookings(model, zone_table: pd.DataFrame) -> pd.DataFrame:
     return quotes
 
 
-def run() -> None:
-    """Run every step in order; main.py only calls other modules and owns the order."""
+def run(wb_run=None, lineage: dict | None = None) -> None:
+    """Run every pipeline step in order, from raw trips to quoted bookings.
+
+    Inputs: wb_run, the W&B run or None (tracking off); lineage, the Git commit and raw-data md5
+    stored on the model version; paths and settings come from SETTINGS (config.yaml).
+    Outputs: None; saves the processed data, the model and the predictions to SETTINGS["paths"]
+    and registers the model in W&B; raises ReleaseBlockedError, before the model is saved or
+    registered, if any gate is not met.
+    Why: one place owns the order, and a model that fails a gate never reaches models/ or a quote.
+    """
     logger.info("RideQuote pipeline: start")
     zone_table = utils.load_csv(_path("zone_table"))
     cleaned = _prepare_training_data(zone_table)
     splits = _split_by_time(cleaned)
     model = _fit_model(splits[0], splits[3])
-    _report_gates(model, splits)
+    if not _check_release_gates(model, splits, wb_run):
+        raise ReleaseBlockedError(
+            "a quality gate is not met; no model saved, no bookings quoted"
+        )
+    logger.info("Release approved: every gate met")
     utils.save_model(model, _path("model"))
+    tracking.log_model(
+        wb_run, _path("model"), SETTINGS["wandb"]["model_name"], lineage or {}
+    )
     _quote_bookings(model, zone_table)
     for key in ("processed_data", "model", "predictions"):
         logger.info("Saved %s: %s", key, _path(key))
 
 
 def main() -> None:
-    """Entry point: configure logging and run; bad data or config logs an error and exits 1."""
-    configure_logging()
+    """Entry point for python -m src.main: load .env, set up logging and W&B, run the pipeline.
+
+    Inputs: none; reads config.yaml through SETTINGS and secrets from .env (shell values win).
+    Outputs: None; exits with code 1 after logging "Release blocked" (a gate not met) or
+    "Pipeline stopped" (TypeError, ValueError, OSError or KeyError); the W&B run is closed
+    either way, as failed when the exit code is 1.
+    Why: a failed gate or bad data stops the run with one logged error and an exit code that
+    dvc repro and CI can check, and W&B keeps a record of every run, blocked ones included.
+    """
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
+    log_settings = SETTINGS["logging"]
+    configure_logging(log_settings["level"], log_settings["format"], _path("log_file"))
     logger.info("Using config %s", config.CONFIG_PATH)
+    lineage = {
+        "git_commit": tracking.git_commit(PROJECT_ROOT),
+        "raw_data_md5": tracking.dvc_md5(_path("raw_data")),
+    }
+    wb_run, exit_code = None, 1
     try:
-        run()
-    except (ValueError, OSError, KeyError) as exc:
+        wb_run = tracking.start_run(SETTINGS, lineage)
+        run(wb_run, lineage)
+        exit_code = 0
+    except ReleaseBlockedError as exc:
+        logger.error("Release blocked: %s", exc)
+        raise SystemExit(1) from exc
+    except (TypeError, ValueError, OSError, KeyError) as exc:
         logger.exception("Pipeline stopped: %s", exc)
         raise SystemExit(1) from exc
+    finally:
+        tracking.finish_run(wb_run, exit_code)
 
 
 if __name__ == "__main__":
