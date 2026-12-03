@@ -1,0 +1,215 @@
+# deploy.yml: Continuous Deployment (CD), "promote with a label, ship with a release"
+# A PERSON decides WHAT ships (moves the W&B alias prod) and WHEN (publishes a GitHub release from main).
+# Automation decides HOW:
+#   guard          the release tag must be on main (release-guard.yml)
+#   ci             the full CI again, on the tagged commit (ci.yml)
+#   publish-image  resolve prod to one version (e.g. trip_time_model:v1), bake it into ONE image with the
+#                  code, smoke test that container, push it to ghcr.io (1.0.0, 1.0, latest, sha-abc1234)
+#   deploy         Render (image-backed service) runs THAT image; smoke test the live URL
+# The model CI trains only proves the pipeline reproduces; it is never shipped.
+#
+# Rollback: Actions > "CD - Deploy to Render" > Run workflow > tag (e.g. v1.0.0).
+#   guard, ci and publish-image are skipped; Render redeploys the existing image ghcr.io/<owner>/<repo>:1.0.0
+#   (code and model go back together, nothing is rebuilt). Then move prod back in W&B to the version that
+#   release serves (/health shows it), so the next release does not ship the rolled-back model again.
+#
+# One-time setup (README, Release and deploy)
+#   Secrets    RENDER_DEPLOY_HOOK_URL, WANDB_API_KEY (and DAGSHUB_TOKEN for ci.yml)
+#   Variables  RENDER_SERVICE_URL, WANDB_ENTITY (and DAGSHUB_USER for ci.yml)
+
+name: CD - Deploy to Render
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to redeploy (rollback), e.g. v1.0.0"
+        required: true
+        type: string
+
+# Least privilege: read only by default; only publish-image may write packages
+permissions:
+  contents: read
+
+# Never two deploys at the same time; a running deploy is never cancelled halfway
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: github.event_name == 'release'
+    uses: ./.github/workflows/release-guard.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+
+  ci:
+    needs: guard
+    if: github.event_name == 'release'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ github.event.release.tag_name }}
+    secrets:
+      DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+
+  publish-image:
+    needs: [guard, ci]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      model_version: ${{ steps.model.outputs.model_version }}
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Find the commit to ship
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # The prod model, not CI's: written to models/model.joblib, where the Dockerfile copies it from.
+      # wandb at the version conda-lock.yml pins for Linux (it brings PyYAML, which src/config.py needs)
+      - name: Resolve the W&B alias prod to one version and download it
+        id: model
+        env:
+          WANDB_API_KEY: ${{ secrets.WANDB_API_KEY }}
+          WANDB_ENTITY: ${{ vars.WANDB_ENTITY }}
+        run: |
+          pip install "wandb==0.31.2"
+          python scripts/fetch_prod_model.py
+
+      - name: Image tags from the release (1.0.0, 1.0, latest, sha-abc1234)
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=${{ github.event.release.tag_name }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ github.event.release.tag_name }}
+            type=raw,value=latest
+            type=sha,format=short
+
+      - name: Build the release image (code + prod model), kept local until it passes
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MODEL_VERSION=${{ steps.model.outputs.model_version }}
+            GIT_COMMIT=${{ steps.commit.outputs.sha }}
+
+      # The exact image that will be pushed must answer /health and /predict BEFORE it is pushed.
+      # WANDB_MODE=disabled: the check's quotes are not prediction logs
+      - name: Smoke test the container
+        env:
+          IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          MODEL_VERSION: ${{ steps.model.outputs.model_version }}
+        run: |
+          docker run -d --name api -p 8000:8000 -e WANDB_MODE=disabled "$IMAGE"
+          python scripts/smoke_test.py --url http://127.0.0.1:8000 --expect-commit "$SHA" \
+            --expect-model-version "$MODEL_VERSION" --timeout 180 --interval 5
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: docker logs api || true
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push every tag of the tested image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          MODEL_VERSION: ${{ steps.model.outputs.model_version }}
+        run: |
+          echo "### Released image (model $MODEL_VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          for tag in $TAGS; do
+            docker push "$tag"
+            echo "- $tag" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  deploy:
+    needs: [ci, publish-image]
+    # Release: after a successful publish. Rollback (workflow_dispatch): guard, ci and publish are skipped
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.publish-image.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check required deploy settings
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          SERVICE_URL: ${{ vars.RENDER_SERVICE_URL }}
+        run: |
+          missing=0
+          if [ -z "$HOOK" ]; then echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set (Settings > Secrets and variables > Actions > Secrets)"; missing=1; fi
+          if [ -z "$SERVICE_URL" ]; then echo "::error::Variable RENDER_SERVICE_URL is not set (Settings > Secrets and variables > Actions > Variables)"; missing=1; fi
+          case "$SERVICE_URL" in https://*|"") ;; *) echo "::error::RENDER_SERVICE_URL must start with https://"; missing=1;; esac
+          exit $missing
+
+      - name: Check out the tag being deployed
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      # ghcr.io names must be lowercase; the image tag is the release tag without its leading v
+      - name: Image and commit for this tag
+        id: target
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPO,,}:${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Ask Render to deploy this exact image
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE: ${{ steps.target.outputs.image }}
+        run: |
+          encoded="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$IMAGE")"
+          echo "Deploying $IMAGE"
+          curl --fail --silent --show-error -X POST "${HOOK}&imgURL=${encoded}" > /dev/null
+
+      # Free Render services sleep and image pulls take minutes, hence the long timeout.
+      # A rollback has no publish job, so it checks the commit only (the log shows the model)
+      - name: Smoke test the live API
+        env:
+          SERVICE_URL: ${{ vars.RENDER_SERVICE_URL }}
+          SHA: ${{ steps.target.outputs.sha }}
+          MODEL_VERSION: ${{ needs.publish-image.outputs.model_version }}
+        run: |
+          python3 scripts/smoke_test.py --url "$SERVICE_URL" --expect-commit "$SHA" \
+            ${MODEL_VERSION:+--expect-model-version "$MODEL_VERSION"} --timeout 1200 --interval 15
+
+      - name: Deployment summary
+        env:
+          SERVICE_URL: ${{ vars.RENDER_SERVICE_URL }}
+          IMAGE: ${{ steps.target.outputs.image }}
+          KIND: ${{ github.event_name == 'workflow_dispatch' && 'Rollback (redeploy)' || 'Release' }}
+        run: |
+          {
+            echo "### $KIND live on Render"
+            echo "- image: $IMAGE"
+            echo "- commit: ${{ steps.target.outputs.sha }}"
+            echo "- API: $SERVICE_URL/docs"
+          } >> "$GITHUB_STEP_SUMMARY"

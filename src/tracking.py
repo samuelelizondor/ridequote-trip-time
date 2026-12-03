@@ -85,8 +85,8 @@ def dvc_md5(data_path: Path) -> str:
 def start_run(settings: dict, lineage: dict[str, str]):
     """Start one W&B run for this pipeline run, or return None when tracking is off.
 
-    Inputs: settings, the whole config (its wandb section names the project, job type and tags);
-    lineage, {"git_commit": ..., "raw_data_md5": ...}.
+    Inputs: settings, the whole config (its wandb section names the project, job type, run name
+    and tags); lineage, {"git_commit": ..., "raw_data_md5": ...}.
     Outputs: an active W&B run; None when wandb.enabled is false or WANDB_MODE is "disabled".
     Raises ValueError when tracking is on and online but WANDB_API_KEY is not set.
     Why: one switch turns tracking off for tests and CI; a missing key fails fast and clearly.
@@ -104,6 +104,7 @@ def start_run(settings: dict, lineage: dict[str, str]):
         entity=os.getenv("WANDB_ENTITY") or None,
         project=wandb_settings["project"],
         job_type=wandb_settings["job_type"],
+        name=wandb_settings["run_name"],
         tags=wandb_settings["tags"],
         config={**settings, "lineage": lineage},
     )
