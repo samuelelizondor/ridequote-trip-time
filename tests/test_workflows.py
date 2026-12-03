@@ -53,6 +53,18 @@ def test_unit_ci_jobs_keep_the_names_branch_protection_requires():
     assert "ref" in called["inputs"] and "DAGSHUB_TOKEN" in called["secrets"]
 
 
+def test_unit_lint_job_fails_on_any_hard_coded_secret():
+    """The grader runs detect-secrets scan, and one secret takes that check to 0: CI scans first.
+
+    Package checksums (conda-lock.yml) and data md5s (.dvc pointers) are public hashes, so the scan
+    skips those files; any other finding fails the job.
+    """
+    steps = _steps_text(_workflow("ci.yml")["jobs"]["lint"])
+    assert re.search(r"pip install detect-secrets==\d+\.\d+\.\d+", steps)
+    assert "detect-secrets scan --exclude-files" in steps
+    assert "sys.exit(1 if results else 0)" in steps
+
+
 def test_unit_a_release_is_guarded_checked_built_then_deployed(deploy):
     """Publish release: guard (tag on main) -> CI on the tag -> image -> deploy, in that order."""
     jobs = deploy["jobs"]
