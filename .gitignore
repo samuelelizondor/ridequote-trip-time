@@ -35,12 +35,8 @@ data/**/*.csv
 data/**/*.parquet
 
 # Generated outputs (recreated by: python -m src.main)
-models/**
-!models/
-!models/README.md
-reports/**
-!reports/
-!reports/README.md
+models/
+reports/
 
 # Pipeline logs: written by every run, never committed
 logs/
