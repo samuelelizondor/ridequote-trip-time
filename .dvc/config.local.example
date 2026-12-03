@@ -3,5 +3,5 @@
 # Token: https://dagshub.com/user/settings/tokens. Never put real values in .dvc/config or this file.
 ['remote "dagshub"']
     auth = basic
-    user = YOUR_DAGSHUB_USERNAME
-    password = YOUR_DAGSHUB_TOKEN
+    user = <your DagsHub username>
+    password = <your DagsHub token>
