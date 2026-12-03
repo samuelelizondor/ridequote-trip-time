@@ -18,7 +18,7 @@ Target level: pipeline. Training is reproducible and tested, CI runs the tests a
 
 ### Problem and baseline
 
-Riders get unreliable trip-time quotes because today's quote is one fixed median per zone pair: the same time at 8 a.m. on a Tuesday as at 10 p.m. on a Saturday. The product team feels this as complaints and cancelled bookings. The lookup's average error is 4.9 min for morning pickups and 5.2 min at midday, against 3.5 min late in the evening.
+Riders get unreliable trip-time quotes because today's quote is one fixed median per zone pair: the same time at 8 a.m. on a Tuesday as at 10 p.m. on a Saturday. The product team feels this as complaints and cancelled bookings. The lookup's average error is 4.9 min for morning pickups and 5.2 min at midday, against 3.5 min late in the evening (January 2024 validation trips).
 
 Baseline (today's lookup, built from training trips only, scored on the time-ordered validation split, January 2024): on-time quotes (within ±3 min) 53.0%, big misses (more than 10 min off) 10.0%, mae 4.56 min, bias -2.22 min (quotes run short).
 
@@ -193,7 +193,7 @@ flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
 
 `.github/workflows/ci.yml` runs on every pull request to `dev` or `main` and on every push to `main`. `dev` and `main` accept a merge only when both checks pass:
 
-- `lint`: the flake8 command above, in seconds.
+- `lint`: the flake8 command above, then `detect-secrets scan` (1.5.0, the grader's scanner) on every tracked file, in seconds. Any finding fails the job and names the file and line, never the value. `conda-lock.yml` (package checksums) and the `.dvc` pointers (data md5s) are skipped: their hashes are public.
 - `test-and-build`: rebuilds the environment from `conda-lock.yml`, pulls the data with DVC, stops if `dvc.lock` no longer matches the code, settings or data (run `dvc repro` and commit `dvc.lock`), runs `dvc repro` with W&B off (every quality gate), runs the tests with at least 90 % branch coverage, and builds the Docker image.
 
 Each run's Summary shows the gate results; its artifact keeps `logs/pipeline.log`, `reports/predictions.csv`, `coverage.xml` and `dvc.lock` for 30 days. The model CI trains is only evidence that the pipeline still reproduces: it is never uploaded or deployed. CI reads the data with a DagsHub token, set once per repository:
@@ -316,7 +316,7 @@ Application releases (Git tag, image tag) and model versions (W&B) are numbered 
 └── TEAM_BRIEF.md            # team decisions and contracts
 ```
 
-Generated and ignored by Git: the CSVs under `data/`, `models/model.joblib`, `reports/predictions.csv`, `logs/` and `wandb/`. Folders that hold generated files keep a `README.md` saying what goes there.
+Generated and ignored by Git: the CSVs under `data/`, `models/model.joblib`, `reports/predictions.csv`, `logs/` and `wandb/`. The pipeline creates `data/processed/`, `models/`, `reports/` and `logs/` when it runs.
 
 ### Owners
 

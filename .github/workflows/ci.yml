@@ -36,7 +36,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # 1. Style: the grader's exact flake8 command, done in seconds, before the slow job starts
+  # 1. Style and secrets: the grader's flake8 command and secret scan, done in seconds, before the slow job starts
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -55,6 +55,24 @@ jobs:
         run: |
           pip install flake8==7.5.0
           flake8 --isolated --max-line-length=120 --extend-ignore=E203 src tests
+
+      # The grader's scanner (Yelp detect-secrets) on every file Git tracks; CI-only, not in conda-lock.yml.
+      # Package checksums in conda-lock.yml and data md5s in .dvc pointers are public hashes, not secrets.
+      # Findings name the file, line and type only, never the value
+      - name: detect-secrets (no hard-coded secrets)
+        run: |
+          pip install detect-secrets==1.5.0
+          detect-secrets scan --exclude-files '(^|/)conda-lock\.yml$|\.dvc$' > "$RUNNER_TEMP/secrets.json"
+          python - <<'EOF'
+          import json, os, sys
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "secrets.json"), encoding="utf-8") as report:
+              results = json.load(report)["results"]
+          for path, findings in results.items():
+              for finding in findings:
+                  print(f"::error file={path},line={finding['line_number']}::{finding['type']}")
+          print("Secrets found:", sum(len(findings) for findings in results.values()))
+          sys.exit(1 if results else 0)
+          EOF
 
   # 2. Rebuild the locked environment, check dvc.lock, run the pipeline, the tests and the image build
   test-and-build:
