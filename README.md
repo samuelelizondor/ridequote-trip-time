@@ -41,7 +41,7 @@ The bias range is asymmetric because short quotes make riders late. The ±3 min 
 
 Current model (reproduced by the modular pipeline, `python -m src.main`): validation mae 3.55, on-time 58.6%, big misses 5.4%, bias -0.86. All five gates pass on the validation and test splits. Final check (March 2024, held back and scored once with the released model, `notebooks/final_check_2024_03.ipynb`): mae 3.79, on-time 57.6%, big misses 6.7%, bias -1.13. Two gates are not met: `bias` (limit -1.0) and `on_time_share` (57.7%). Quotes drifted short one month after validation, the risk listed below; nothing was retuned on this result.
 
-Releases: 1.0.1 ships a plain-mean baseline (the same gradient boosting with squared-error loss: validation mae 3.58, on-time 58.3%, big misses 5.5%, bias -0.93, all gates met); the quantile model above is the candidate for 1.1.0, promoted only because it beats the baseline on every validation metric. See the [Changelog](#changelog).
+Releases: 1.0.1 shipped a plain-mean baseline (the same gradient boosting with squared-error loss: validation mae 3.58, on-time 58.3%, big misses 5.5%, bias -0.93, all gates met); 1.1.0 ships the quantile model above, promoted because it beats the baseline on every validation metric. See the [Changelog](#changelog).
 
 ### Solution
 
@@ -98,7 +98,7 @@ RideQuote's trip-time pipeline: one command loads, cleans, validates, splits by 
 
 | What | Link |
 | --- | --- |
-| Live API (Render): try it at `/docs` | added with release 1.0.1 |
+| Live API (Render): try it at `/docs` | [ridequote-trip-time.onrender.com/docs](https://ridequote-trip-time.onrender.com/docs) |
 | Experiment tracking and model registry (W&B) | [wandb.ai/samuelelizondor-mlops/ridequote-trip-time](https://wandb.ai/samuelelizondor-mlops/ridequote-trip-time) |
 | Data versions (DagsHub) | [dagshub.com/samuelelizondor/ridequote-trip-time](https://dagshub.com/samuelelizondor/ridequote-trip-time) |
 | Releases and their images | [GitHub Releases](https://github.com/samuelelizondor/ridequote-trip-time/releases), [GHCR package](https://github.com/samuelelizondor/ridequote-trip-time/pkgs/container/ridequote-trip-time) |
@@ -248,6 +248,7 @@ Application releases (Git tag, image tag) and model versions (W&B) are numbered 
 | --- | --- | --- | --- | --- | --- |
 | 1.0.0 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | Not deployed: the image build stopped because the zone table (DVC-tracked, not in Git) was missing from the release checkout. No image exists for 1.0.0 |
 | 1.0.1 | 2026-12-03 | `trip_time_model:v1` | `01-hgb-mean-baseline` | 3.58 min, 58.3%, 5.5%, -0.93 | First deployed release: the plain-mean baseline (`loss: squared_error`); the release job now pulls the zone table from DagsHub before building the image |
+| 1.1.0 | 2026-12-03 | `trip_time_model:v0` | `02-hgb-quantile-0.58-candidate` | 3.55 min, 58.6%, 5.4%, -0.86 | The quantile 0.58 candidate (`loss: quantile`), better than 1.0.1 on all four validation metrics. The file is identical to `v0`, first registered by an earlier run (`pious-pine-1`): W&B reuses a version when the content is the same, so there is no `v2`, and `v0`'s metadata now names this run's commit |
 
 ### Structure
 

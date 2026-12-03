@@ -106,9 +106,10 @@ recipe:
 
 model:
   model_type: hist_gradient_boosting
-  # Release 1.0.0, baseline: squared_error, the plain mean trip time
-  # Candidate: quantile, aimed slightly above the median because short quotes make riders late
-  loss: squared_error
+  # Release 1.0.1, baseline: squared_error, the plain mean trip time
+  # Release 1.1.0, candidate: quantile, aimed slightly above the median because short quotes
+  # make riders late
+  loss: quantile
   quantile: 0.58  # used only when loss is quantile
   max_iter: 300
   learning_rate: 0.1
@@ -147,8 +148,8 @@ wandb:
   project: ridequote-trip-time
   job_type: training-pipeline
   # Readable W&B run: a number, the model, its role; change both with the model settings above
-  run_name: 01-hgb-mean-baseline
-  tags: [baseline, hist-gradient-boosting, squared-error]
+  run_name: 02-hgb-quantile-0.58-candidate
+  tags: [candidate, hist-gradient-boosting, quantile]
   model_name: trip_time_model  # registry name: each gated run adds a version (v0, v1, ...)
   prediction_job_type: prediction-logs  # the API's prediction batches, apart from training runs
   prediction_table: prediction_logs  # W&B table holding one row per quoted booking
